@@ -16,6 +16,11 @@ const skillTreeApi = {
     const { data } = await api.put(`/api/skill-tree/nodes/${id}`, payload);
     return data.node;
   },
+  // Масове редагування: { ids, set: { cost?, luck_max_bonus?, defense_bonus? }, append_effect? }
+  async bulkUpdateNodes(payload) {
+    const { data } = await api.patch('/api/skill-tree/nodes/bulk', payload);
+    return data.nodes;
+  },
   async deleteNode(id) {
     await api.delete(`/api/skill-tree/nodes/${id}`);
   },

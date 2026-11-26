@@ -119,3 +119,63 @@ describe('NodeController.remove', () => {
     await expect(NodeController.remove(req, res)).rejects.toBe(err);
   });
 });
+
+describe('NodeController.bulkUpdate', () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+
+  it('forwards only the provided numeric fields and the appended effect', async () => {
+    NodeModel.bulkUpdate.mockResolvedValue([{ id: A }, { id: B }]);
+    const req = { body: { ids: [A, B, A], set: { cost: 3, luck_max_bonus: 2 }, append_effect: 'Новий ефект' } };
+    const res = mockRes();
+    await NodeController.bulkUpdate(req, res);
+    expect(NodeModel.bulkUpdate).toHaveBeenCalledWith([A, B], {
+      cost: 3, luck_max_bonus: 2, appendEffect: 'Новий ефект',
+    });
+    expect(res.json).toHaveBeenCalledWith({ nodes: [{ id: A }, { id: B }] });
+  });
+
+  it('rejects an empty selection', async () => {
+    const res = mockRes();
+    await NodeController.bulkUpdate({ body: { ids: [], set: { cost: 1 } } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(NodeModel.bulkUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-uuid ids', async () => {
+    const res = mockRes();
+    await NodeController.bulkUpdate({ body: { ids: ['x'], set: { cost: 1 } } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('rejects a request with nothing to change', async () => {
+    const res = mockRes();
+    await NodeController.bulkUpdate({ body: { ids: [A], set: {} } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(NodeModel.bulkUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-integer or negative cost', async () => {
+    for (const cost of [-1, 1.5, '3']) {
+      const res = mockRes();
+      await NodeController.bulkUpdate({ body: { ids: [A], set: { cost } } }, res);
+      expect(res.status).toHaveBeenCalledWith(400);
+    }
+    expect(NodeModel.bulkUpdate).not.toHaveBeenCalled();
+  });
+
+  it('rejects a blank appended effect', async () => {
+    const res = mockRes();
+    await NodeController.bulkUpdate({ body: { ids: [A], append_effect: '   ' } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  it('ignores fields outside the whitelist (title, description, narrative_condition)', async () => {
+    NodeModel.bulkUpdate.mockResolvedValue([{ id: A }]);
+    const res = mockRes();
+    await NodeController.bulkUpdate({
+      body: { ids: [A], set: { defense_bonus: 1, title: 'x', description: 'y', narrative_condition: ['z'] } },
+    }, res);
+    expect(NodeModel.bulkUpdate).toHaveBeenCalledWith([A], { defense_bonus: 1 });
+  });
+});

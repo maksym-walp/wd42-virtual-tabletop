@@ -74,6 +74,59 @@ const NodeModel = {
     }
   },
 
+  // Масове редагування кількох вузлів одним рухом (однією транзакцією).
+  // Числові поля (cost / luck_max_bonus / defense_bonus) перезаписуються
+  // новим значенням, навіть якщо у вузлів були різні; null — поле не чіпати.
+  // `appendEffect` дописується НОВИМ пунктом у кінець effect[] кожного вузла —
+  // існуючі ефекти, описи, назви й наративні умови не змінюються.
+  // Повертає оновлені вузли; кидає 400, якщо ціна 0 лишила б вузол без
+  // жодного способу відкриття (немає наративної умови).
+  async bulkUpdate(ids, { cost = null, luck_max_bonus = null, defense_bonus = null, appendEffect = null }) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (cost === 0) {
+        const { rows } = await client.query(
+          `SELECT title FROM skill_tree.nodes
+            WHERE id = ANY($1::uuid[]) AND cardinality(narrative_condition) = 0`,
+          [ids]
+        );
+        if (rows.length) {
+          const err = new Error(
+            `Ціна 0 залишить без способу відкриття (немає наративної умови): ${rows.map((r) => r.title).join(', ')}`
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+      }
+      const { rows } = await client.query(
+        `UPDATE skill_tree.nodes
+            SET cost           = COALESCE($2::int, cost),
+                -- як у формі вузла: без ціни лишається тільки наратив, «обидва» втрачає сенс
+                require_both   = CASE WHEN $2::int = 0 THEN false ELSE require_both END,
+                luck_max_bonus = COALESCE($3::smallint, luck_max_bonus),
+                defense_bonus  = COALESCE($4::smallint, defense_bonus),
+                effect         = CASE WHEN $5::text IS NULL THEN effect ELSE array_append(effect, $5::text) END,
+                updated_at     = NOW()
+          WHERE id = ANY($1::uuid[])
+          RETURNING id`,
+        [ids, cost, luck_max_bonus, defense_bonus, appendEffect]
+      );
+      await client.query('COMMIT');
+      if (!rows.length) return [];
+      const { rows: nodes } = await pool.query(
+        `SELECT n.*, ${GRANTS_AGG} FROM skill_tree.nodes n WHERE n.id = ANY($1::uuid[]) ORDER BY n.created_at ASC`,
+        [rows.map((r) => r.id)]
+      );
+      return nodes;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+
   async update(id, {
     title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, require_both, is_root, grants,
     unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus,

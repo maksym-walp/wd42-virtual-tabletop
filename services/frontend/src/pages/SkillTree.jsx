@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  X, Link2, Plus, Download, Upload, Pencil, Trash2, Maximize2, GitBranch, Palette, Copy,
+  X, Link2, Plus, Download, Upload, Pencil, Trash2, Maximize2, GitBranch, Palette, Copy, ListChecks,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import skillTreeApi from '../api/skillTree';
@@ -85,6 +85,19 @@ export default function SkillTree() {
   const [tooltip, setTooltip] = useState(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState(null); // thickens/accents the hovered edge so its clickability reads as obvious
 
+  // Масове редагування (лише режим редагування GM): у режимі вибору — або
+  // Shift/Ctrl/⌘-кліком — клік по вузлу додає/прибирає його з вибірки, а
+  // «Змінити разом» відкриває форму спільних змін для всіх обраних.
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkIds, setBulkIds] = useState(() => new Set());
+  const [bulkFormOpen, setBulkFormOpen] = useState(false);
+  const exitBulk = () => { setBulkMode(false); setBulkIds(new Set()); setBulkFormOpen(false); };
+  const toggleBulkId = (id) => setBulkIds((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+
   // Clicking a node in edit mode opens this action menu instead of jumping
   // straight to a panel; clicking an edge opens the settings modal. Both
   // store just the id and look the current object up live each render, so
@@ -168,6 +181,7 @@ export default function SkillTree() {
   const handleArchetypeChange = (archetype) => {
     setActiveArchetype(archetype);
     setSelectedNode(null);
+    exitBulk();
     setTransform({ x: 120, y: 120, k: 1 });
     loadTree(archetype);
   };
@@ -296,6 +310,13 @@ export default function SkillTree() {
         setConnectSource(null);
         setConnectMode(false);
       }
+      return;
+    }
+    // Масовий вибір: у режимі вибору будь-який клік, поза ним — Shift/Ctrl/⌘-клік
+    // (і тоді режим вмикається сам, щоб з'явилась панель вибірки).
+    if (isGM && editMode && (bulkMode || e.shiftKey || e.ctrlKey || e.metaKey)) {
+      setBulkMode(true);
+      toggleBulkId(node.id);
       return;
     }
     // Edit mode: clicking a node offers a choice of actions instead of
@@ -447,6 +468,19 @@ export default function SkillTree() {
     }
   };
 
+  // Відповідь сервера — оновлені вузли; підміняємо їх на місці, вибірку лишаємо
+  // (часто хочеться одразу застосувати ще одну зміну до тих самих вузлів).
+  const handleBulkSave = async (payload) => {
+    // Вузол могли видалити, поки він був у вибірці — шлемо лише живі id.
+    const ids = nodes.filter((n) => bulkIds.has(n.id)).map((n) => n.id);
+    const updated = await skillTreeApi.bulkUpdateNodes({ ids, ...payload });
+    const byId = new Map(updated.map((n) => [n.id, n]));
+    setNodes((prev) => prev.map((n) => byId.get(n.id) || n));
+    setSelectedNode((sel) => (sel && byId.get(sel.id)) || sel);
+    setBulkFormOpen(false);
+    showToast('success', `Оновлено вузлів: ${updated.length}`);
+  };
+
   // ── Export / Import ───────────────────────────────────────────────
   const handleExport = () => {
     downloadJsonFile(
@@ -587,7 +621,14 @@ export default function SkillTree() {
                 active={connectMode}
                 icon={Link2}
                 label={connectMode ? (connectSource ? `→ ${connectSource.title}` : 'Вибери вузол') : 'Зʼєднати'}
-                onClick={() => { setConnectMode((c) => !c); setConnectSource(null); }}
+                onClick={() => { setConnectMode((c) => !c); setConnectSource(null); exitBulk(); }}
+              />
+              <IconBtn
+                active={bulkMode}
+                icon={ListChecks}
+                label={bulkMode ? `Обрано: ${bulkIds.size}` : 'Вибрати'}
+                onClick={() => { if (bulkMode) exitBulk(); else { setBulkMode(true); setConnectMode(false); setConnectSource(null); } }}
+                title="Масове редагування: обери кілька вузлів (або Shift/Ctrl-клік)"
               />
               <IconBtn icon={Palette} label="Вигляд" onClick={() => setViewSheetOpen(true)} title="Розкладка та фонове зображення" />
               <IconBtn icon={Plus} label="Вузол" onClick={openNewNodeForm} primary />
@@ -608,7 +649,7 @@ export default function SkillTree() {
               active={editMode}
               icon={Pencil}
               label={editMode ? 'Редагування' : 'Редагувати'}
-              onClick={() => { setEditMode((m) => !m); setConnectMode(false); setConnectSource(null); }}
+              onClick={() => { setEditMode((m) => !m); setConnectMode(false); setConnectSource(null); exitBulk(); }}
             />
           )}
         </div>
@@ -693,6 +734,7 @@ export default function SkillTree() {
               const y = pos.y + (isDragging ? dragState.offsetY ?? 0 : 0);
               const selected = selectedNode?.id === node.id;
               const isSrc = connectSource?.id === node.id;
+              const inBulk = bulkIds.has(node.id);
               const ac = ARCHETYPE_COLORS[node.archetype];
               const dimmed = highlightSet && !highlightSet.has(node.id);
 
@@ -714,6 +756,17 @@ export default function SkillTree() {
                   onMouseEnter={() => handleNodeEnter(node)}
                   onMouseLeave={handleNodeLeave}
                 >
+                  {/* Масова вибірка — пунктирне кільце поза основним колом */}
+                  {inBulk && (
+                    <circle
+                      r={NODE_R + 6}
+                      fill="none"
+                      stroke="var(--color-accent)"
+                      strokeWidth={2.5}
+                      strokeDasharray="5,3"
+                      style={{ pointerEvents: 'none' }}
+                    />
+                  )}
                   {/* Main circle */}
                   <circle
                     r={NODE_R}
@@ -747,6 +800,37 @@ export default function SkillTree() {
             })}
           </g>
         </svg>
+
+        {/* Панель масової вибірки — зверху ліворуч (праворуч — підказка вузла,
+            знизу на мобільному — навігація). */}
+        {isGM && editMode && bulkMode && (
+          <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-surface px-3 py-2 text-sm shadow-lg">
+            <span className="font-semibold text-text">Обрано: {bulkIds.size}</span>
+            {bulkIds.size === 0 && <span className="text-xs text-text-dim">клікай по вузлах</span>}
+            <button
+              type="button"
+              className="rounded px-2 py-1 text-xs text-text-dim hover:bg-surface-hover"
+              onClick={() => setBulkIds(new Set(nodes.map((n) => n.id)))}
+            >
+              Усі
+            </button>
+            {bulkIds.size > 0 && (
+              <button
+                type="button"
+                className="rounded px-2 py-1 text-xs text-text-dim hover:bg-surface-hover"
+                onClick={() => setBulkIds(new Set())}
+              >
+                Очистити
+              </button>
+            )}
+            <Button type="button" size="sm" disabled={bulkIds.size === 0} onClick={() => setBulkFormOpen(true)}>
+              Змінити разом
+            </Button>
+            <button type="button" onClick={exitBulk} aria-label="Вийти з вибору" className="rounded p-1 text-text-dim hover:bg-surface-hover">
+              <X size={15} />
+            </button>
+          </div>
+        )}
 
         {/* Hover tooltip — the only place a node's name/details show now */}
         {tooltip && (
@@ -851,6 +935,15 @@ export default function SkillTree() {
         />
       )}
 
+      {bulkFormOpen && (
+        <BulkEditModal
+          nodes={nodes.filter((n) => bulkIds.has(n.id))}
+          archetype={activeArchetype}
+          onSave={handleBulkSave}
+          onClose={() => setBulkFormOpen(false)}
+        />
+      )}
+
       {importPrompt && (
         <ImportModal
           prompt={importPrompt}
@@ -911,6 +1004,104 @@ function ImportModal({ prompt, nodes, archetypeLabel, onChangeAttach, onReplaceA
         </div>
 
         <Button type="button" variant="ghost" onClick={onClose}>Скасувати</Button>
+      </div>
+    </Sheet>
+  );
+}
+
+// ── Масове редагування обраних вузлів ──────────────────────────────
+// Числові поля перезаписуються новим значенням для всіх (порожнє — без змін);
+// ефект лише ДОДАЄТЬСЯ новим пунктом. Назви, описи, існуючі ефекти, наративні
+// умови тощо тут навмисно не редагуються.
+const isBlankHtml = (html) => !html || !html.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+
+// «Зараз: 3» або «Зараз: різні (1–8)» — щоб було видно, що саме перезапишеться.
+function currentValuesHint(nodes, field) {
+  const vals = [...new Set(nodes.map((n) => n[field] ?? 0))].sort((a, b) => a - b);
+  if (vals.length === 1) return `Зараз: ${vals[0]}`;
+  return `Зараз різні: ${vals.length <= 5 ? vals.join(', ') : `${vals[0]}–${vals[vals.length - 1]}`}`;
+}
+
+function BulkEditModal({ nodes, archetype, onSave, onClose }) {
+  const [values, setValues] = useState({ cost: '', defense_bonus: '', luck_max_bonus: '' });
+  const [effect, setEffect] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const fields = [
+    { key: 'cost', label: 'Ціна (пункти досвіду)', min: 0, hint: '0 — лише наративне відкриття' },
+    { key: 'defense_bonus', label: 'Захист (особливі умови)' },
+    ...(archetype === 'rogue' ? [{ key: 'luck_max_bonus', label: 'Максимум вдачі' }] : []),
+  ];
+
+  const handleSave = async () => {
+    const set = {};
+    for (const { key, min } of fields) {
+      if (values[key] === '') continue;
+      const v = Number(values[key]);
+      if (!Number.isInteger(v) || (min != null && v < min)) { setError('Значення мають бути цілими числами'); return; }
+      set[key] = v;
+    }
+    const appendEffect = isBlankHtml(effect) ? null : effect;
+    if (Object.keys(set).length === 0 && !appendEffect) { setError('Нічого не змінено'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ set, ...(appendEffect ? { append_effect: appendEffect } : {}) });
+    } catch (err) {
+      setError(err.response?.data?.message || 'Не вдалось застосувати зміни');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet open onClose={onClose} size="lg" title={`Змінити разом: ${nodes.length} вузл${nodes.length === 1 ? 'а' : 'ів'}`}>
+      <div className="flex flex-col gap-4">
+        <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
+          {nodes.map((n) => (
+            <span key={n.id} className="rounded bg-surface-hover px-2 py-0.5 text-xs text-text-dim">
+              {n.icon && !isIconUrl(n.icon) ? `${n.icon} ` : ''}{n.title}
+            </span>
+          ))}
+        </div>
+
+        <p className="text-xs text-text-dim">
+          Порожнє поле — без змін. Заповнене значення запишеться в усі обрані вузли, навіть якщо зараз у них різні.
+          Назви, описи, наявні ефекти й наративні умови тут не змінюються.
+        </p>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {fields.map(({ key, label, min, hint }) => (
+            <label key={key} className="flex flex-col gap-1">
+              <span className="text-xs font-semibold uppercase tracking-wide text-text-dim">{label}</span>
+              <input
+                type="number"
+                min={min}
+                step={1}
+                placeholder="без змін"
+                value={values[key]}
+                onChange={(e) => setValues((v) => ({ ...v, [key]: e.target.value }))}
+                className={`${inputClass} min-h-9 py-1.5`}
+              />
+              <span className="text-xs text-text-dim">{currentValuesHint(nodes, key)}{hint ? ` · ${hint}` : ''}</span>
+            </label>
+          ))}
+        </div>
+
+        <SmartTextarea
+          label="Додати новий ефект"
+          hint="Допишеться окремим пунктом у кінець ефектів кожного обраного вузла."
+          rows={3}
+          value={effect}
+          onChange={(e) => setEffect(e.target.value)}
+        />
+
+        {error && <p className="text-sm text-danger">{error}</p>}
+
+        <div className="flex gap-3">
+          <Button onClick={handleSave} disabled={saving}>{saving ? 'Збереження...' : 'Застосувати'}</Button>
+          <Button variant="ghost" onClick={onClose}>Скасувати</Button>
+        </div>
       </div>
     </Sheet>
   );
