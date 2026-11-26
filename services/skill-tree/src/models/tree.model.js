@@ -4,6 +4,14 @@ const { sanitizeComplexity } = require('./spell-access');
 const { sanitizeModifiers } = require('./node-modifier');
 const { sanitizeCastSkillOptions } = require('./node-cast-skill');
 
+// Flat node bonuses (luck_max_bonus / defense_bonus) are SMALLINT NOT NULL —
+// coerce whatever the imported document holds to a safe integer.
+function toSmallInt(v) {
+  const n = Math.trunc(Number(v));
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-32768, Math.min(32767, n));
+}
+
 const TreeModel = {
   // Full-archetype replace: wipes every node/edge/grant of `archetype`
   // (cascade) and rebuilds from the document, preserving node ids.
@@ -20,8 +28,8 @@ const TreeModel = {
         const { rows } = await client.query(
           `INSERT INTO skill_tree.nodes
              (id, title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, archetypes, require_both, is_root,
-              unlocks_complexity, modifiers, cast_skill_options)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+              unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
            RETURNING id`,
           [
             node.id, node.title, node.description ?? null, node.icon ?? null,
@@ -32,6 +40,7 @@ const TreeModel = {
             sanitizeComplexity(node.unlocks_complexity),
             JSON.stringify(sanitizeModifiers(node.modifiers)),
             JSON.stringify(sanitizeCastSkillOptions(node.cast_skill_options)),
+            toSmallInt(node.luck_max_bonus), toSmallInt(node.defense_bonus),
           ]
         );
         idMap[node.id] = rows[0].id;
@@ -73,8 +82,8 @@ const TreeModel = {
         const { rows } = await client.query(
           `INSERT INTO skill_tree.nodes
              (title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, archetypes, require_both, is_root,
-              unlocks_complexity, modifiers, cast_skill_options)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, $12, $13, $14)
+              unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, $12, $13, $14, $15, $16)
            RETURNING id`,
           [
             node.title, node.description ?? null, node.icon ?? null,
@@ -85,6 +94,7 @@ const TreeModel = {
             sanitizeComplexity(node.unlocks_complexity),
             JSON.stringify(sanitizeModifiers(node.modifiers)),
             JSON.stringify(sanitizeCastSkillOptions(node.cast_skill_options)),
+            toSmallInt(node.luck_max_bonus), toSmallInt(node.defense_bonus),
           ]
         );
         idMap[node.id] = rows[0].id;
