@@ -186,7 +186,7 @@ export default function StatBlockForm({ kind: kindKey }) {
   if (loading) return <div className="px-4 py-16 text-center text-text-dim">Завантаження...</div>;
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 pb-32 sm:px-6 md:pb-8">
+    <div className="mx-auto max-w-3xl px-4 py-8 pb-32 sm:px-6 md:pb-8 lg:max-w-6xl">
       <Link to={backTo} className="mb-3 inline-flex items-center gap-1.5 text-sm text-text-dim">
         <ArrowLeft size={15} /> {isEdit ? form.name : kind.listTitle}
       </Link>
@@ -196,7 +196,12 @@ export default function StatBlockForm({ kind: kindKey }) {
       </h1>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <FormSection title="Загальне">
+        {/* На десктопі — дві колонки: ліворуч ідентичність і механіка, праворуч
+            тексти та спорядження. На вужчих екранах колонки стають `contents`,
+            а секції йдуть одним стовпцем у звичному порядку через order-*. */}
+        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
+        <div className="contents lg:flex lg:flex-col lg:gap-4">
+        <FormSection title="Загальне" className="order-1 lg:order-none">
           {!isEdit && (
             <Field label="Тип" className="mb-4">
               <KindSwitch kinds={domain.kindSwitch} active={kindKey} />
@@ -240,7 +245,7 @@ export default function StatBlockForm({ kind: kindKey }) {
           />
         </FormSection>
 
-        <FormSection title="Атрибути (1-6)">
+        <FormSection title="Атрибути (1-6)" className="order-2 lg:order-none">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
             {ATTRIBUTE_KEYS.map((key) => (
               <Field key={key} label={ATTRIBUTE_LABELS[key]}>
@@ -263,27 +268,7 @@ export default function StatBlockForm({ kind: kindKey }) {
         </FormSection>
 
         {isNpc && (
-          <FormSection title="Опис">
-            <SmartTextarea
-              label="Опис" value={form.description} onChange={set('description')} rows={4}
-              placeholder="Зовнішність, манера поведінки..." className="mb-4"
-            />
-            <SmartTextarea
-              label="Мотивація" value={form.motivation} onChange={set('motivation')} rows={3}
-              placeholder="Що рухає цим персонажем..." className="mb-4"
-            />
-            <SmartTextarea
-              label="Передісторія" value={form.backstory} onChange={set('backstory')} rows={4}
-              placeholder="Особиста історія персонажа..."
-            />
-            <p className="mt-3 text-xs text-text-dim">
-              Фракції, звʼязки з іншими персонажами та події — на сторінці НІПа після збереження.
-            </p>
-          </FormSection>
-        )}
-
-        {isNpc && (
-          <FormSection title="Біографія">
+          <FormSection title="Біографія" className="order-4 lg:order-none">
             <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Вік" hint={autoAge != null ? 'Обчислено з дат народження/смерті' : undefined}>
                 <input
@@ -323,13 +308,48 @@ export default function StatBlockForm({ kind: kindKey }) {
                 onChange={(v) => setForm((f) => ({
                   ...f, death_calendar_id: v.calendarId, death_year: v.year, death_month_id: v.monthId, death_day: v.day,
                 }))}
+                autoDefault={false}
               />
             </Field>
           </FormSection>
         )}
 
+        <FormSection title="Налаштування" className="order-7 lg:order-none">
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-text">
+            <input
+              type="checkbox" checked={form.is_public}
+              onChange={(e) => setForm((f) => ({ ...f, is_public: e.target.checked }))}
+              className="h-5 w-5 accent-accent"
+            />
+            Публічний — видимий усім гравцям
+          </label>
+        </FormSection>
+
+        </div>
+
+        <div className="contents lg:flex lg:flex-col lg:gap-4">
+        {isNpc && (
+          <FormSection title="Опис" className="order-3 lg:order-none">
+            <SmartTextarea
+              label="Опис" value={form.description} onChange={set('description')} rows={4}
+              placeholder="Зовнішність, манера поведінки..." className="mb-4"
+            />
+            <SmartTextarea
+              label="Мотивація" value={form.motivation} onChange={set('motivation')} rows={3}
+              placeholder="Що рухає цим персонажем..." className="mb-4"
+            />
+            <SmartTextarea
+              label="Передісторія" value={form.backstory} onChange={set('backstory')} rows={4}
+              placeholder="Особиста історія персонажа..."
+            />
+            <p className="mt-3 text-xs text-text-dim">
+              Фракції, звʼязки з іншими персонажами та події — на сторінці НІПа після збереження.
+            </p>
+          </FormSection>
+        )}
+
         {!isNpc && (
-          <FormSection title="Опис">
+          <FormSection title="Опис" className="order-3 lg:order-none">
             <SmartTextarea
               label="Опис" value={form.description} onChange={set('description')} rows={4}
               placeholder="Зовнішність, поведінка..." className="mb-4"
@@ -342,7 +362,7 @@ export default function StatBlockForm({ kind: kindKey }) {
         )}
 
         {isEdit && (
-          <FormSection title="Спорядження, заклинання, вміння">
+          <FormSection title="Спорядження, заклинання, вміння" className="order-5 lg:order-none">
             <div className="flex flex-col gap-5">
               <CatalogAttachPicker
                 label="Спорядження" addLabel="Додати предмет"
@@ -372,12 +392,13 @@ export default function StatBlockForm({ kind: kindKey }) {
             </div>
           </FormSection>
         )}
+
         {!isEdit && (
-          <p className="text-sm text-text-dim">Збережи запис, щоб додати спорядження, заклинання й вміння.</p>
+          <p className="order-5 text-sm text-text-dim lg:order-none">Збережи запис, щоб додати спорядження, заклинання й вміння.</p>
         )}
 
         {isNpc && (
-          <FormSection title="Приватні нотатки">
+          <FormSection title="Приватні нотатки" className="order-6 lg:order-none">
             <SmartTextarea
               label="Нотатки" value={form.private_notes} onChange={set('private_notes')} rows={4}
               hint="Бачить лише творець запису та майстри гри — інші гравці цей текст не побачать, навіть якщо запис публічний."
@@ -385,17 +406,8 @@ export default function StatBlockForm({ kind: kindKey }) {
             />
           </FormSection>
         )}
-
-        <FormSection title="Налаштування">
-          <label className="flex cursor-pointer items-center gap-2.5 text-sm text-text">
-            <input
-              type="checkbox" checked={form.is_public}
-              onChange={(e) => setForm((f) => ({ ...f, is_public: e.target.checked }))}
-              className="h-5 w-5 accent-accent"
-            />
-            Публічний — видимий усім гравцям
-          </label>
-        </FormSection>
+        </div>
+        </div>
 
         {error && <p className="text-sm text-danger">{error}</p>}
 
@@ -408,9 +420,9 @@ export default function StatBlockForm({ kind: kindKey }) {
   );
 }
 
-function FormSection({ title, children }) {
+function FormSection({ title, className = '', children }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-surface">
+    <div className={`overflow-hidden rounded-lg border border-border bg-surface ${className}`}>
       <div className="border-b border-border bg-bg px-4 py-2">
         <span className="text-xs font-bold uppercase tracking-wide text-text-dim">{title}</span>
       </div>

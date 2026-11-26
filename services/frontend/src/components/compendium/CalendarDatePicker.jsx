@@ -17,7 +17,11 @@ import { defaultCalendarId } from '../../utils/chronologyEvent';
 // обраного календаря (default_year/default_month_id), а якщо задано `until`
 // (дата смерті в тому ж календарі) — вік на момент смерті. Форма підставляє
 // його у поле «Вік».
-export default function CalendarDatePicker({ value, onChange, onAgeComputed, until }) {
+//
+// autoDefault — підставляти календар за замовчуванням у порожню дату. Для дати
+// смерті вимкнено: більшість НІПів живі, і передвибраний календар доводилось
+// щоразу скидати вручну.
+export default function CalendarDatePicker({ value, onChange, onAgeComputed, until, autoDefault = true }) {
   const { calendarId = '', year = '', monthId = '', day = '' } = value || {};
   const [calendars, setCalendars] = useState([]);
   const [months, setMonths] = useState([]);
@@ -34,7 +38,7 @@ export default function CalendarDatePicker({ value, onChange, onAgeComputed, unt
         // підвантажити збережену дату, поки йшов запит календарів.
         const cur = latest.current.value || {};
         const def = defaultCalendarId(list);
-        if (def && !cur.calendarId && !cur.year && !cur.monthId && !cur.day) {
+        if (autoDefault && def && !cur.calendarId && !cur.year && !cur.monthId && !cur.day) {
           latest.current.onChange({ calendarId: def, year: '', monthId: '', day: '' });
         }
       })
