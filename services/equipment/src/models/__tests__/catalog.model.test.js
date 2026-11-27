@@ -174,8 +174,8 @@ describe('create / update column sets', () => {
       defense_value: 3, armor_weight: 'heavy',
     });
     const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toMatch(/INSERT INTO equipment\.weapons \(user_id, is_canonical, name, description, is_public, price, image_url, thumbnail_url, image_crop, damage_die, weapon_type, weapon_grip, modifier\)/);
-    expect(params).toEqual(['u1', false, 'Меч', null, false, 40, 'https://x/y.png', 'https://x/y_thumb.webp', null, null, 'melee', 'one_handed', null]);
+    expect(sql).toMatch(/INSERT INTO equipment\.weapons \(user_id, is_canonical, name, description, is_public, price, image_url, thumbnail_url, image_crop, damage_die, weapon_type, weapon_grip, skill, modifiers, is_artifact, creator, rarity\)/);
+    expect(params).toEqual(['u1', false, 'Меч', null, false, 40, 'https://x/y.png', 'https://x/y_thumb.webp', null, null, 'melee', 'one_handed', null, '[]', false, null, null]);
   });
 
   it('defaults is_public to false and every other unset column to NULL', async () => {
@@ -189,8 +189,8 @@ describe('create / update column sets', () => {
     pool.query.mockResolvedValue({ rows: [{ id: 'a1' }] });
     await ArmorModel.update('a1', 'u1', { name: 'Кіраса', defense_value: 3, armor_weight: 'heavy' });
     const [sql, params] = pool.query.mock.calls[0];
-    expect(sql).toMatch(/SET name=\$4, description=\$5, is_public=\$6, price=\$7, image_url=\$8, thumbnail_url=\$9, image_crop=\$10, defense_value=\$11, armor_weight=\$12, updated_at=NOW\(\)/);
-    expect(params).toEqual(['a1', 'u1', false, 'Кіраса', null, false, null, null, null, null, 3, 'heavy']);
+    expect(sql).toMatch(/armor_weight=\$12, is_artifact=\$13, creator=\$14, rarity=\$15, updated_at=NOW\(\)/);
+    expect(params).toEqual(['a1', 'u1', false, 'Кіраса', null, false, null, null, null, null, 3, 'heavy', false, null, null]);
   });
 
   it('tags the created row with its kind', async () => {
@@ -248,7 +248,7 @@ describe('update across kinds', () => {
     const moved = await WeaponModel.update('x1', 'owner', { name: 'Меч', damage_die: 'd8' });
 
     const insert = client.query.mock.calls.find(([sql]) => /INSERT INTO equipment\.weapons/.test(sql));
-    expect(insert[0]).toMatch(/\(id, user_id, created_at, is_canonical, name, description, is_public, price, image_url, thumbnail_url, image_crop, damage_die, weapon_type, weapon_grip, modifier\)/);
+    expect(insert[0]).toMatch(/\(id, user_id, created_at, is_canonical, name, description, is_public, price, image_url, thumbnail_url, image_crop, damage_die, weapon_type, weapon_grip, skill, modifiers, is_artifact, creator, rarity\)/);
     expect(insert[1].slice(0, 4)).toEqual(['x1', 'owner', 'ts', true]);
     expect(moved).toEqual({ id: 'x1', name: 'Меч', type: 'weapon' });
   });
@@ -367,8 +367,8 @@ describe('UnionModel.bulkImport', () => {
 
     expect(pool.query).toHaveBeenCalledTimes(2);
     const [weaponSql, weaponParams] = pool.query.mock.calls.find(([sql]) => sql.includes('equipment.weapons'));
-    expect(weaponSql).toMatch(/INSERT INTO equipment\.weapons \(user_id, is_canonical, name, description, is_public, price, image_url, thumbnail_url, image_crop, damage_die, weapon_type, weapon_grip, modifier\) VALUES \(\$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10, \$11, \$12, \$13\)/);
-    expect(weaponParams).toEqual(['importer', false, 'Меч', null, false, null, null, null, null, null, 'melee', null, null]);
+    expect(weaponSql).toMatch(/INSERT INTO equipment\.weapons \(user_id, is_canonical, name, description, is_public, price, image_url, thumbnail_url, image_crop, damage_die, weapon_type, weapon_grip, skill, modifiers, is_artifact, creator, rarity\) VALUES \(\$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, \$9, \$10, \$11, \$12, \$13, \$14, \$15, \$16, \$17\)/);
+    expect(weaponParams).toEqual(['importer', false, 'Меч', null, false, null, null, null, null, null, 'melee', null, null, '[]', false, null, null]);
 
     const [armorSql] = pool.query.mock.calls.find(([sql]) => sql.includes('equipment.armor'));
     expect(armorSql).toMatch(/INSERT INTO equipment\.armor/);
@@ -466,10 +466,11 @@ describe('UnionModel.importMany', () => {
 });
 
 describe('artifact kind', () => {
-  it('queries equipment.artifacts and sorts rarity by its in-world scale', async () => {
+  it('queries the artifacts-plus-flagged-gear union and sorts rarity by its in-world scale', async () => {
     await ArtifactModel.findAll('u1', { sort: 'rarity' });
     const [sql] = pool.query.mock.calls[0];
-    expect(sql).toMatch(/FROM equipment\.artifacts i/);
+    expect(sql).toMatch(/FROM equipment\.artifacts\s+UNION ALL/);
+    expect(sql).toMatch(/\) i\s/);
     expect(sql).toMatch(/array_position\(ARRAY\['common','uncommon','rare','legendary'\], i\.rarity\)/);
   });
 
@@ -538,5 +539,77 @@ describe('potion kind', () => {
     pool.query.mockResolvedValueOnce({ rows: [{ kind: 'potion' }] });
     await expect(findKindById('p1', 'u1')).resolves.toBe('potion');
     expect(pool.query.mock.calls[1][0]).toMatch(/SELECT 'potion' FROM equipment\.potions/);
+  });
+});
+
+describe('weapon skill and hit modifiers', () => {
+  it('keeps only valid hit modifiers, forcing the attack target', async () => {
+    pool.query.mockResolvedValue({ rows: [{ id: 'w1' }] });
+    await WeaponModel.create('u1', {
+      name: 'Меч', skill: 'strength',
+      modifiers: [
+        { id: 'a', target: 'initiative', mode: 'bonus', value: 2, situational: false, note: '' },
+        { id: 'b', mode: 'adv', situational: true, note: 'проти звірів' },
+        { id: 'c', mode: 'bonus', value: 0 },
+        { id: 'd', mode: 'bogus' },
+      ],
+    });
+    const [, params] = pool.query.mock.calls[0];
+    expect(params[params.length - 5]).toBe('strength');
+    expect(JSON.parse(params[params.length - 4])).toEqual([
+      { id: 'a', target: 'attack', mode: 'bonus', value: 2, situational: false, note: '' },
+      { id: 'b', target: 'attack', mode: 'adv', value: 0, situational: true, note: 'проти звірів' },
+    ]);
+  });
+
+  it('still accepts the pre-129 `modifier` key as the weapon skill', async () => {
+    pool.query.mockResolvedValue({ rows: [{ id: 'w1' }] });
+    await WeaponModel.create('u1', { name: 'Меч', modifier: 'universal' });
+    const [, params] = pool.query.mock.calls[0];
+    expect(params[params.length - 5]).toBe('universal');
+  });
+});
+
+describe('artifact flag on weapons and armor', () => {
+  it('stores creator and rarity only when the record is flagged as an artifact', async () => {
+    pool.query.mockResolvedValue({ rows: [{ id: 'w1' }] });
+    await WeaponModel.create('u1', { name: 'Ексалібур', is_artifact: true, creator: 'Мерлін', rarity: 'legendary' });
+    let [, params] = pool.query.mock.calls[0];
+    expect(params.slice(-3)).toEqual([true, 'Мерлін', 'legendary']);
+
+    pool.query.mockClear();
+    await WeaponModel.create('u1', { name: 'Звичайний меч', creator: 'Кіт', rarity: 'rare' });
+    [, params] = pool.query.mock.calls[0];
+    expect(params.slice(-3)).toEqual([false, null, null]);
+  });
+
+  it('writes the artifact columns for armor too', async () => {
+    pool.query.mockResolvedValue({ rows: [{ id: 'a1' }] });
+    await ArmorModel.create('u1', { name: 'Кіраса', is_artifact: true, creator: 'Гном', rarity: 'rare' });
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toMatch(/INSERT INTO equipment\.armor \(.*defense_value, armor_weight, is_artifact, creator, rarity\)/);
+    expect(params.slice(-3)).toEqual([true, 'Гном', 'rare']);
+  });
+
+  it('lists artifacts from the union, restricted to flagged rows, keeping each row\'s own type', async () => {
+    pool.query.mockResolvedValue({ rows: [{ id: 'w1', type: 'weapon' }, { id: 'x1', type: 'artifact' }] });
+    const rows = await ArtifactModel.findAll('u1', { rarity: 'rare' });
+    const [sql, params] = pool.query.mock.calls[0];
+    expect(sql).toMatch(/FROM \(\s*SELECT .*equipment\.weapons/s);
+    expect(sql).toMatch(/i\.is_artifact/);
+    expect(params).toEqual(['u1', 'rare']);
+    expect(rows.map((r) => r.type)).toEqual(['weapon', 'artifact']);
+  });
+
+  it('drops the artifact fields of an unflagged weapon on import', async () => {
+    pool.query.mockResolvedValue({ rowCount: 1 });
+    await UnionModel.bulkImport('importer', [
+      { type: 'weapon', name: 'Меч', rarity: 'rare', creator: 'X' },
+      { type: 'armor', name: 'Щит', is_artifact: true, rarity: 'bogus', creator: 'Y' },
+    ]);
+    const weapon = pool.query.mock.calls.find(([sql]) => sql.includes('equipment.weapons'))[1];
+    const armor = pool.query.mock.calls.find(([sql]) => sql.includes('equipment.armor'))[1];
+    expect(weapon.slice(-3)).toEqual([false, null, null]);
+    expect(armor.slice(-3)).toEqual([true, 'Y', null]);
   });
 });

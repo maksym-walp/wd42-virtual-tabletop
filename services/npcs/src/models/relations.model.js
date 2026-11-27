@@ -49,6 +49,7 @@ const EQUIPMENT_SELECT = `jsonb_build_object(
     'description', x.description, 'is_public', x.is_public,
     'price', x.price, 'image_url', x.image_url,
     'damage_die', x.damage_die, 'weapon_type', x.weapon_type, 'weapon_grip', x.weapon_grip,
+    'skill', x.skill, 'modifiers', x.modifiers,
     'defense_value', x.defense_value, 'armor_weight', x.armor_weight
   )`;
 

@@ -3,9 +3,10 @@ import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react';
 import api from '../api/client';
 import {
-  EQUIPMENT_TYPES, EQUIPMENT_ENDPOINTS, EQUIPMENT_TYPE_PATHS, EQUIPMENT_NEW_LABELS, DAMAGE_DICE, WEAPON_MODIFIERS, ARMOR_WEIGHTS,
+  EQUIPMENT_TYPES, EQUIPMENT_ENDPOINTS, EQUIPMENT_TYPE_PATHS, EQUIPMENT_NEW_LABELS, DAMAGE_DICE, WEAPON_SKILLS, ARMOR_WEIGHTS,
 } from '../constants/equipment';
 import { CHARACTERISTICS } from '../constants/characterSheet';
+import { RARITIES } from '../constants/artifacts';
 import { COLLECTION_DOMAINS } from '../collectionsDomains';
 import useWeaponOptions from '../hooks/useWeaponOptions';
 import usePotionOptions, { portionsWord } from '../hooks/usePotionOptions';
@@ -17,6 +18,7 @@ import Button from '../components/ui/Button';
 import { useAuth } from '../context/AuthContext';
 import CollectionMembershipPicker from '../components/CollectionMembershipPicker';
 import KindSwitch from '../components/KindSwitch';
+import NodeModifiersPicker from '../components/NodeModifiersPicker';
 
 const domain = COLLECTION_DOMAINS.equipment;
 
@@ -24,8 +26,9 @@ const EMPTY = {
   name: '', type: 'weapon', damage_die: '', defense_value: '',
   description: '', is_public: true, is_canonical: true,
   price: '', image_url: '', image_crop: null,
-  weapon_type: '', weapon_grip: [], modifier: '',
+  weapon_type: '', weapon_grip: [], skill: '', modifiers: [],
   armor_weight: '',
+  is_artifact: false, creator: '', rarity: '',
   effect: 'healing', potion_tier: 'tincture', potion_size: 'ampoule',
   collectionIds: [],
 };
@@ -73,8 +76,9 @@ export default function EquipmentForm() {
           damage_die: i.damage_die || '', defense_value: i.defense_value ?? '',
           description: i.description || '', is_public: i.is_public,
           price: i.price ?? '', image_url: i.image_url || '', image_crop: i.image_crop || null,
-          weapon_type: i.weapon_type || '', weapon_grip: i.weapon_grip || [], modifier: i.modifier || '',
+          weapon_type: i.weapon_type || '', weapon_grip: i.weapon_grip || [], skill: i.skill || '', modifiers: i.modifiers || [],
           armor_weight: i.armor_weight || '',
+          is_artifact: !!i.is_artifact, creator: i.creator || '', rarity: i.rarity || '',
           effect: i.effect || 'healing', potion_tier: i.potion_tier || 'tincture', potion_size: i.potion_size || 'ampoule',
         }));
       })
@@ -95,24 +99,26 @@ export default function EquipmentForm() {
 
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
-  // "Інше" isn't a stored modifier value itself — it just reveals the
+  // "Інше" isn't a stored skill value itself — it just reveals the
   // full-skill picker below. Once a non-preset skill is already saved
   // (edit mode), the picker should show without needing to pick it again.
-  const [modifierOtherOpen, setModifierOtherOpen] = useState(false);
-  const modifierIsOther = form.modifier !== '' && !WEAPON_MODIFIERS[form.modifier];
-  const showModifierPicker = modifierIsOther || modifierOtherOpen;
-  const modifierSelectValue = showModifierPicker ? 'other' : form.modifier;
+  const [skillOtherOpen, setSkillOtherOpen] = useState(false);
+  const skillIsOther = form.skill !== '' && !WEAPON_SKILLS[form.skill];
+  const showSkillPicker = skillIsOther || skillOtherOpen;
+  const skillSelectValue = showSkillPicker ? 'other' : form.skill;
 
-  const handleModifierSelect = (e) => {
+  const handleSkillSelect = (e) => {
     const value = e.target.value;
     if (value === 'other') {
-      setModifierOtherOpen(true);
-      setForm((f) => (WEAPON_MODIFIERS[f.modifier] ? { ...f, modifier: '' } : f));
+      setSkillOtherOpen(true);
+      setForm((f) => (WEAPON_SKILLS[f.skill] ? { ...f, skill: '' } : f));
     } else {
-      setModifierOtherOpen(false);
-      setForm((f) => ({ ...f, modifier: value }));
+      setSkillOtherOpen(false);
+      setForm((f) => ({ ...f, skill: value }));
     }
   };
+
+  const canBeArtifact = form.type === 'weapon' || form.type === 'armor';
 
   const reconcileCollections = async (itemId) => {
     const before = initialCollectionIds.current;
@@ -145,8 +151,14 @@ export default function EquipmentForm() {
         image_crop: form.image_url ? (form.image_crop || null) : null,
         weapon_type: form.weapon_type || null,
         weapon_grip: form.weapon_grip.length ? form.weapon_grip : null,
-        modifier: form.modifier || null,
+        skill: form.skill || null,
+        modifiers: form.type === 'weapon' ? form.modifiers : [],
         armor_weight: form.armor_weight || null,
+        // Прапорець артефакта має сенс лише для зброї й обладунка; творець і
+        // рідкість — лише коли він увімкнений.
+        is_artifact: canBeArtifact && form.is_artifact,
+        creator: canBeArtifact && form.is_artifact ? (form.creator.trim() || null) : null,
+        rarity: canBeArtifact && form.is_artifact ? (form.rarity || null) : null,
       };
       if (isEdit) {
         // Якщо вид змінили, PUT іде на ендпоінт НОВОГО виду — сервіс переносить
@@ -215,16 +227,16 @@ export default function EquipmentForm() {
                     {DAMAGE_DICE.map((d) => <option key={d} value={d}>{d}</option>)}
                   </select>
                 </Field>
-                <Field label="Модифікатор">
-                  <select className={inputClass} value={modifierSelectValue} onChange={handleModifierSelect}>
+                <Field label="Навичка">
+                  <select className={inputClass} value={skillSelectValue} onChange={handleSkillSelect}>
                     <option value="">Не обрано</option>
-                    {Object.entries(WEAPON_MODIFIERS).map(([key, { label }]) => (
+                    {Object.entries(WEAPON_SKILLS).map(([key, { label }]) => (
                       <option key={key} value={key}>{label}</option>
                     ))}
                     <option value="other">Інше</option>
                   </select>
-                  {showModifierPicker && (
-                    <select className={`${inputClass} mt-2`} value={form.modifier} onChange={set('modifier')}>
+                  {showSkillPicker && (
+                    <select className={`${inputClass} mt-2`} value={form.skill} onChange={set('skill')}>
                       <option value="">Обери навичку</option>
                       {CHARACTERISTICS.map((c) => (
                         <optgroup key={c.key} label={c.label}>
@@ -257,6 +269,18 @@ export default function EquipmentForm() {
                   />
                 </Field>
               </div>
+              <Field label="Модифікатори влучання" className="mb-4">
+                <NodeModifiersPicker
+                  value={form.modifiers}
+                  onChange={(modifiers) => setForm((f) => ({ ...f, modifiers }))}
+                  fixedTarget="attack"
+                  emptyText="Немає — зброя не змінює кидок влучання."
+                />
+                <p className="mt-1.5 text-xs text-text-dim">
+                  Діють на кидок влучання цією зброєю в трекері бою: звичайні — завжди,
+                  ситуативні гравець вмикає сам.
+                </p>
+              </Field>
             </>
           )}
           {form.type === 'armor' && (
@@ -305,6 +329,36 @@ export default function EquipmentForm() {
             </Field>
           )}
         </FormSection>
+
+        {canBeArtifact && (
+          <FormSection title="Артефакт">
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm text-text">
+              <input
+                type="checkbox" checked={form.is_artifact}
+                onChange={(e) => setForm((f) => ({ ...f, is_artifact: e.target.checked }))}
+                className="h-5 w-5 accent-accent"
+              />
+              Унікальний артефакт — показувати також у переліку артефактів
+            </label>
+            {form.is_artifact && (
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field label="Творець">
+                  <input
+                    type="text" className={inputClass} maxLength={200}
+                    value={form.creator} onChange={set('creator')}
+                    placeholder="Хто створив — не обов'язково"
+                  />
+                </Field>
+                <Field label="Рідкість">
+                  <select className={inputClass} value={form.rarity} onChange={set('rarity')}>
+                    <option value="">Не обрано</option>
+                    {Object.entries(RARITIES).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </Field>
+              </div>
+            )}
+          </FormSection>
+        )}
 
         <FormSection title="Опис">
           <SmartTextarea

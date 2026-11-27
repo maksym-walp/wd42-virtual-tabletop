@@ -13,8 +13,8 @@ const pool = require('../config/db');
 // one shape. Potions (equipment.potions, migration 110) are the fifth arm:
 // heal_die/portions are generated there from tier/size.
 const CATALOG = `(
-        SELECT id, name, 'item'::varchar AS type,
-               NULL::varchar AS damage_die, NULL::varchar AS modifier, NULL::smallint AS defense_value,
+        SELECT id, name, 'item'::varchar AS type, false AS is_artifact,
+               NULL::varchar AS damage_die, NULL::varchar AS skill, NULL::jsonb AS modifiers, NULL::smallint AS defense_value,
                description, is_public, price, image_url,
                NULL::varchar AS weapon_type, NULL::varchar[] AS weapon_grip,
                NULL::varchar AS armor_weight,
@@ -23,32 +23,32 @@ const CATALOG = `(
                NULL::smallint AS heal_die, NULL::smallint AS portions
         FROM equipment.items
         UNION ALL
-        SELECT id, name, 'weapon'::varchar,
-               damage_die, modifier, NULL::smallint,
+        SELECT id, name, 'weapon'::varchar, is_artifact,
+               damage_die, skill, modifiers, NULL::smallint,
                description, is_public, price, image_url,
                weapon_type, weapon_grip, NULL::varchar,
-               NULL::varchar, NULL::varchar,
+               creator, rarity,
                NULL::varchar, NULL::varchar, NULL::varchar, NULL::smallint, NULL::smallint
         FROM equipment.weapons
         UNION ALL
-        SELECT id, name, 'armor'::varchar,
-               NULL::varchar, NULL::varchar, defense_value,
+        SELECT id, name, 'armor'::varchar, is_artifact,
+               NULL::varchar, NULL::varchar, NULL::jsonb, defense_value,
                description, is_public, price, image_url,
                NULL::varchar, NULL::varchar[], armor_weight,
-               NULL::varchar, NULL::varchar,
+               creator, rarity,
                NULL::varchar, NULL::varchar, NULL::varchar, NULL::smallint, NULL::smallint
         FROM equipment.armor
         UNION ALL
-        SELECT id, name, 'artifact'::varchar,
-               NULL::varchar, NULL::varchar, NULL::smallint,
+        SELECT id, name, 'artifact'::varchar, true,
+               NULL::varchar, NULL::varchar, NULL::jsonb, NULL::smallint,
                description, is_public, price, image_url,
                NULL::varchar, NULL::varchar[], NULL::varchar,
                creator, rarity,
                NULL::varchar, NULL::varchar, NULL::varchar, NULL::smallint, NULL::smallint
         FROM equipment.artifacts
         UNION ALL
-        SELECT id, name, 'potion'::varchar,
-               NULL::varchar, NULL::varchar, NULL::smallint,
+        SELECT id, name, 'potion'::varchar, false,
+               NULL::varchar, NULL::varchar, NULL::jsonb, NULL::smallint,
                description, is_public, price, image_url,
                NULL::varchar, NULL::varchar[], NULL::varchar,
                NULL::varchar, NULL::varchar,
@@ -58,11 +58,11 @@ const CATALOG = `(
 
 const ITEM_JSON = `CASE WHEN ei.id IS NULL THEN NULL ELSE jsonb_build_object(
                 'id', ei.id, 'name', ei.name, 'type', ei.type,
-                'damage_die', ei.damage_die, 'modifier', ei.modifier, 'defense_value', ei.defense_value,
+                'damage_die', ei.damage_die, 'skill', ei.skill, 'modifiers', ei.modifiers, 'defense_value', ei.defense_value,
                 'description', ei.description, 'is_public', ei.is_public,
                 'price', ei.price, 'image_url', ei.image_url,
                 'weapon_type', ei.weapon_type, 'weapon_grip', ei.weapon_grip,
-                'armor_weight', ei.armor_weight, 'creator', ei.creator, 'rarity', ei.rarity,
+                'armor_weight', ei.armor_weight, 'creator', ei.creator, 'rarity', ei.rarity, 'is_artifact', ei.is_artifact,
                 'effect', ei.effect, 'potion_tier', ei.potion_tier, 'potion_size', ei.potion_size,
                 'heal_die', ei.heal_die, 'portions', ei.portions
               ) END AS item`;
@@ -87,11 +87,11 @@ const EquipmentModel = {
 
   // Зброя з листів кількох персонажів одним запитом — трекер бою питає
   // пачкою разом з ефектами, щоб не робити N+1 на кожного комбатанта.
-  // → { [characterId]: [{ equipment_id, name, damage_die, modifier, mastered }] }
+  // → { [characterId]: [{ equipment_id, name, damage_die, skill, modifiers, mastered }] }
   async weaponsForMany(characterIds) {
     if (!characterIds.length) return {};
     const { rows } = await pool.query(
-      `SELECT ce.character_id, ce.equipment_id, ce.mastered, ei.name, ei.damage_die, ei.modifier
+      `SELECT ce.character_id, ce.equipment_id, ce.mastered, ei.name, ei.damage_die, ei.skill, ei.modifiers
        FROM character_sheet.equipment ce
        JOIN ${CATALOG} ei ON ei.id = ce.equipment_id
        WHERE ce.character_id = ANY($1::uuid[]) AND ei.type = 'weapon'

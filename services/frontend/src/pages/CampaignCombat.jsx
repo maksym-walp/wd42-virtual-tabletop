@@ -6,10 +6,10 @@ import npcsApi from '../api/npcs';
 import bestiaryApi from '../api/bestiary';
 import mediaApi, { MAX_UPLOAD_BYTES, ACCEPTED_IMAGE_TYPES } from '../api/media';
 import { computeMaxHp, computePassiveDefense } from '../utils/characterCombatStats';
-import { buildRollFormula, mergeRollModes } from '../utils/rollProfile';
+import { buildRollFormula, mergeRollModes, shiftRank } from '../utils/rollProfile';
 import { combatantProfile, combatantWeapons } from '../utils/combatantProfile';
 import { repeatAttackDisadvantage } from '../utils/actionRepeat';
-import { SKILL_TARGETS } from '../constants/nodeModifiers';
+import { SKILL_TARGETS, modifierLabel } from '../constants/nodeModifiers';
 import CombatCastSheet from '../components/CombatCastSheet';
 import { effectChips, chipClass } from '../utils/effectChips';
 import { formatCheck } from '../components/character/RestControls';
@@ -635,13 +635,21 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
   }, [attacker, sheet]);
 
   const weapon = weapons.find((w) => w.equipment_id === weaponId) ?? null;
-  // «Універсальна» зброя (і та, якій модифікатор не проставили) лишає вибір
+  // «Універсальна» зброя (і та, якій навичку не проставили) лишає вибір
   // навички гравцеві — як і вузол, що дозволяє бити вищою з двох навичок.
-  const needsSkillChoice = !weapon || !weapon.modifier || weapon.modifier === 'universal';
-  const usedSkill = needsSkillChoice ? skillKey : weapon.modifier;
+  const needsSkillChoice = !weapon || !weapon.skill || weapon.skill === 'universal';
+  const usedSkill = needsSkillChoice ? skillKey : weapon.skill;
 
   const attackProfile = sheet?.roll_profiles?.attack ?? null;
-  const situational = attackProfile?.situational ?? [];
+  // Власні модифікатори влучання зброї (equipment.weapons.modifiers): звичайні
+  // діють самі при кожній атаці цією зброєю, ситуативні — перемикачем нижче,
+  // поруч із ситуативними модифікаторами дерева.
+  const weaponMods = (weapon?.modifiers ?? []).map((m) => ({ ...m, source: weapon.name, fromWeapon: true }));
+  const weaponFixed = weaponMods.filter((m) => !m.situational);
+  const situational = [
+    ...(attackProfile?.situational ?? []),
+    ...weaponMods.filter((m) => m.situational),
+  ];
 
   const canAttack = !!targetId && (!needsSkillChoice || !!skillKey) && !busy && !rolling;
 
@@ -660,16 +668,28 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
       const repeats = (attacker.actions_log ?? []).filter((a) => a === 'attack').length;
       const repeatPenalty = repeatAttackDisadvantage(repeats, sheet?.archetype);
       if (repeatPenalty) { factors.push(repeatPenalty); notes.push('повторення дії'); }
-      for (const mod of chosen) factors.push(mod.mode);
-
       const skillProfile = usedSkill ? await combatantProfile(attacker, sheet, usedSkill) : null;
       if (skillProfile?.mode && skillProfile.mode !== 'normal') factors.push(skillProfile.mode);
 
-      const mode = mergeRollModes(factors);
-      const bonus = (attackProfile?.bonus ?? 0) + (skillProfile?.bonus ?? 0)
-        + chosen.filter((m) => m.mode === 'bonus').reduce((sum, m) => sum + m.value, 0);
+      // Усе, що вішається на кидок поверх профілів: модифікатори зброї, що
+      // діють завжди, і ті ситуативні, які гравець увімкнув. Режими йдуть у
+      // спільне злиття (1.1.4), плоский бонус додається, ранг зсуває кубик.
+      const applied = [...weaponFixed, ...chosen];
+      let hitDie = skillProfile?.die ?? null;
+      let flat = 0;
+      for (const mod of applied) {
+        if (mod.mode === 'bonus') flat += mod.value;
+        else if (mod.mode === 'rank_up' || mod.mode === 'rank_down') hitDie = shiftRank(hitDie, mod);
+        else factors.push(mod.mode);
+      }
+      for (const mod of applied.filter((m) => m.fromWeapon)) {
+        notes.push(`${mod.source}: ${modifierLabel({ ...mod, target: 'attack' })}`);
+      }
 
-      const hitFormula = buildRollFormula({ die: skillProfile?.die ?? null, mode, bonus, withD20: true });
+      const mode = mergeRollModes(factors);
+      const bonus = (attackProfile?.bonus ?? 0) + (skillProfile?.bonus ?? 0) + flat;
+
+      const hitFormula = buildRollFormula({ die: hitDie, mode, bonus, withD20: true });
       const hitRoll = await rollDice(hitFormula);
       const natural = naturalD20(hitRoll);
 
@@ -716,7 +736,7 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
     <Sheet open onClose={onClose} title={`Атака: ${attacker.name}`}>
       <div className="flex flex-col gap-3">
         <Field label="Зброя">
-          <select className={inputClass} value={weaponId} onChange={(e) => setWeaponId(e.target.value)}>
+          <select className={inputClass} value={weaponId} onChange={(e) => { setWeaponId(e.target.value); setChosen([]); }}>
             {weapons.length === 0 && <option value="">Без зброї (d4)</option>}
             {weapons.map((w) => (
               <option key={w.equipment_id} value={w.equipment_id}>
@@ -725,6 +745,12 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
             ))}
           </select>
         </Field>
+
+        {weaponFixed.length > 0 && (
+          <p className="-mt-1.5 text-xs text-text-dim">
+            Модифікатори зброї: {weaponFixed.map((m) => modifierLabel({ ...m, target: 'attack' })).join('; ')}
+          </p>
+        )}
 
         {needsSkillChoice && (
           <Field label="Навичка влучання">
@@ -762,6 +788,7 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
                 />
                 <span>
                   <span className="font-semibold">{mod.source}</span>
+                  {mod.fromWeapon && <span className="text-text-dim"> · {modifierLabel({ ...mod, target: 'attack' })}</span>}
                   {mod.note && <span className="text-text-dim"> — {mod.note}</span>}
                 </span>
               </label>

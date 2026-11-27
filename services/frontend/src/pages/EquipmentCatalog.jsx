@@ -5,7 +5,7 @@ import CatalogTabs from '../components/CatalogTabs';
 import ExportImportActions from '../components/ExportImportActions';
 import { getDomainTabs } from '../collectionsDomains';
 import ScopeFilter from '../components/ScopeFilter';
-import { EQUIPMENT_ENDPOINTS, EQUIPMENT_NEW_LABELS, WEAPON_MODIFIERS, DAMAGE_DICE, weaponModifierLabel, ARMOR_WEIGHTS } from '../constants/equipment';
+import { EQUIPMENT_ENDPOINTS, EQUIPMENT_NEW_LABELS, WEAPON_SKILLS, DAMAGE_DICE, weaponSkillLabel, ARMOR_WEIGHTS } from '../constants/equipment';
 import useWeaponOptions from '../hooks/useWeaponOptions';
 import usePotionOptions, { portionsWord } from '../hooks/usePotionOptions';
 import { downloadJsonFile } from '../utils/downloadJson';
@@ -34,7 +34,7 @@ export default function EquipmentCatalog({ type }) {
   const [potionSize, setPotionSize] = useState('');
   const [scope, setScope]   = useState('');
   const [weaponType, setWeaponType] = useState('');
-  const [modifier, setModifier] = useState('');
+  const [skill, setSkill] = useState('');
   const [damageDie, setDamageDie] = useState('');
   const [weaponGrip, setWeaponGrip] = useState('');
   const [items, setItems]   = useState([]);
@@ -66,7 +66,7 @@ export default function EquipmentCatalog({ type }) {
     if (scope) params.set('scope', scope);
     if (type === 'weapon') {
       if (weaponType) params.set('weapon_type', weaponType);
-      if (modifier) params.set('modifier', modifier);
+      if (skill) params.set('skill', skill);
       if (damageDie) params.set('damage_die', damageDie);
       if (weaponGrip) params.set('weapon_grip', weaponGrip);
     }
@@ -80,7 +80,7 @@ export default function EquipmentCatalog({ type }) {
       .then(({ data }) => setItems(data.items))
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [type, search, sort, dir, scope, weaponType, modifier, damageDie, weaponGrip, potionTier, potionSize]);
+  }, [type, search, sort, dir, scope, weaponType, skill, damageDie, weaponGrip, potionTier, potionSize]);
 
   useEffect(() => { fetchItems(); }, [fetchItems]);
 
@@ -123,7 +123,7 @@ export default function EquipmentCatalog({ type }) {
   };
 
   const showCards = view === 'cards';
-  const activeFilterCount = type === 'weapon' ? [weaponType, modifier, damageDie, weaponGrip].filter(Boolean).length
+  const activeFilterCount = type === 'weapon' ? [weaponType, skill, damageDie, weaponGrip].filter(Boolean).length
     : type === 'potion' ? [potionTier, potionSize].filter(Boolean).length : 0;
   const newHref = `/equipment/new?type=${type}`;
   const newLabel = EQUIPMENT_NEW_LABELS[type] || 'Новий предмет';
@@ -138,7 +138,7 @@ export default function EquipmentCatalog({ type }) {
           ? item.weapon_grip.map((g) => weaponGripsMap[g]?.label ?? g).join(', ')
           : '—'),
       },
-      { key: 'modifier', label: 'Модифікатор', render: (item) => weaponModifierLabel(item.modifier) ?? '—' },
+      { key: 'skill', label: 'Навичка', render: (item) => weaponSkillLabel(item.skill) ?? '—' },
       { key: 'damage_die', label: 'Кубик шкоди', sortKey: 'damage_die', render: (item) => item.damage_die ?? '—' },
     ] : []),
     ...(type === 'armor' ? [
@@ -190,10 +190,10 @@ export default function EquipmentCatalog({ type }) {
             </select>
           </div>
           <div>
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-text-dim">Модифікатор</span>
-            <select className={inputClass} value={modifier} onChange={(e) => setModifier(e.target.value)}>
-              <option value="">Усі модифікатори</option>
-              {Object.entries(WEAPON_MODIFIERS).map(([key, m]) => <option key={key} value={key}>{m.label}</option>)}
+            <span className="mb-2 block text-xs font-semibold uppercase tracking-wide text-text-dim">Навичка</span>
+            <select className={inputClass} value={skill} onChange={(e) => setSkill(e.target.value)}>
+              <option value="">Усі навички</option>
+              {Object.entries(WEAPON_SKILLS).map(([key, m]) => <option key={key} value={key}>{m.label}</option>)}
             </select>
           </div>
           <div>

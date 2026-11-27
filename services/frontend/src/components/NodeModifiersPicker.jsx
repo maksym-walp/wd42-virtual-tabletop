@@ -10,13 +10,18 @@ import {
 //
 // value: [{ id, target, mode, value, situational, note }]
 
-const newModifier = () => ({
+const newModifier = (target = 'evasion') => ({
   // crypto.randomUUID є в усіх браузерах, які тягне Vite-збірка.
   id: crypto.randomUUID(),
-  target: 'evasion', mode: 'adv', value: 1, situational: false, note: '',
+  target, mode: 'adv', value: 1, situational: false, note: '',
 });
 
-export default function NodeModifiersPicker({ value = [], onChange, archetype }) {
+// fixedTarget — коли ціль наперед відома (модифікатори зброї завжди
+// стосуються влучання, 'attack'): вибір цілі ховається, а нові рядки
+// створюються одразу з нею. emptyText — підпис порожнього списку.
+export default function NodeModifiersPicker({
+  value = [], onChange, archetype, fixedTarget = null, emptyText,
+}) {
   const update = (id, patch) => onChange(value.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   const remove = (id) => onChange(value.filter((m) => m.id !== id));
   // Кубики шкоди (Майстерність M, 4.4.3) — лише бійці ростуть нею по дереву;
@@ -37,14 +42,14 @@ export default function NodeModifiersPicker({ value = [], onChange, archetype })
     <div className="flex flex-col gap-2">
       {value.length === 0 && (
         <p className="text-xs italic text-text-dim">
-          Модифікаторів немає — вузол впливає лише текстом.
+          {emptyText ?? 'Модифікаторів немає — вузол впливає лише текстом.'}
         </p>
       )}
 
       {value.map((mod) => (
         <div key={mod.id} className="flex flex-col gap-2 rounded-lg border border-border bg-bg p-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            {!fixedTarget && <select
               className={`${inputClass} min-w-0 flex-1`}
               value={mod.target}
               onChange={(e) => changeTarget(mod, e.target.value)}
@@ -59,7 +64,7 @@ export default function NodeModifiersPicker({ value = [], onChange, archetype })
                   <option key={t.key} value={t.key}>{t.group} · {t.label}</option>
                 ))}
               </optgroup>
-            </select>
+            </select>}
 
             <select
               className={`${inputClass} min-w-0 flex-1`}
@@ -119,7 +124,7 @@ export default function NodeModifiersPicker({ value = [], onChange, archetype })
 
       <button
         type="button"
-        onClick={() => onChange([...value, newModifier()])}
+        onClick={() => onChange([...value, newModifier(fixedTarget ?? undefined)])}
         className="inline-flex items-center gap-1.5 self-start rounded border border-border px-2.5 py-1.5 text-xs font-semibold text-text-dim hover:bg-surface-hover hover:text-text"
       >
         <Plus size={14} /> Модифікатор

@@ -11,6 +11,13 @@ export const RARITIES = {
 
 export const ARTIFACT_TYPE = { label: 'Артефакт' };
 
+// У переліку артефактів поруч із «чистими» артефактами лежать зброя й
+// обладунок з прапорцем is_artifact (міграція 130) — це справжні записи
+// своїх видів, тож і відкриваються на своїй сторінці, а не на ArtifactView.
+export const artifactHref = (item) => (
+  item.type === 'weapon' || item.type === 'armor' ? `/equipment/${item.id}` : `/equipment/artifacts/${item.id}`
+);
+
 // Артефакти — четвертий вид спорядження (equipment.artifacts, тег `type` у
 // відповіді бекенду), просто з власною карткою/формою. CATALOG_TYPES ловить
 // усі чотири під один набір заголовків там, де вони перелічуються разом

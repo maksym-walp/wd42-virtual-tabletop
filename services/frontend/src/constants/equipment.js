@@ -43,20 +43,21 @@ export const DAMAGE_DICE = ['d4', 'd6', 'd8', 'd10', 'd12'];
 // (services/admin) і читається через useWeaponOptions() /
 // GET /api/equipment/weapons/options.
 
-// The two most common weapon modifiers get their own shortcut button in the
+// The two most common weapon skills get their own shortcut option in the
 // form; "Інше" (not a stored value itself) opens a picker over every skill
-// below instead. A weapon's `modifier` column ends up holding either
+// below instead. A weapon's `skill` column (раніше `modifier`, міграція 129)
+// ends up holding either
 // 'universal' or one of the 20 CHARACTERISTICS skill keys — 'sleight_of_hand'
 // and 'strength' included, just reached via the shortcut instead of the picker.
-export const WEAPON_MODIFIERS = {
+export const WEAPON_SKILLS = {
   sleight_of_hand: { label: 'Вправність рук' },
   strength:        { label: 'Сила' },
   universal:       { label: 'Універсальний' },
 };
 
-export function weaponModifierLabel(key) {
+export function weaponSkillLabel(key) {
   if (!key) return null;
-  if (WEAPON_MODIFIERS[key]) return WEAPON_MODIFIERS[key].label;
+  if (WEAPON_SKILLS[key]) return WEAPON_SKILLS[key].label;
   for (const { skills } of CHARACTERISTICS) {
     const skill = skills.find((s) => s.key === key);
     if (skill) return skill.label;

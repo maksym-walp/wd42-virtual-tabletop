@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const { deleteWithTrash } = require('../utils/trash');
 const { serializeImageCrop } = require('../utils/image-crop');
+const { serializeHitModifiers } = require('../utils/hit-modifiers');
 const { POTION_TIERS, POTION_SIZES, POTION_EFFECTS } = require('../constants/potions');
 
 // Каталог спорядження живе у чотирьох таблицях — по одній на вид
@@ -10,6 +11,11 @@ const { POTION_TIERS, POTION_SIZES, POTION_EFFECTS } = require('../constants/pot
 // справді потрібні. Колонки `type` більше немає: вид визначає таблиця, а в
 // API він і далі віддається як `type`, бо на нього дивляться і лист
 // персонажа, і картки каталогу.
+// Зброя й обладунок можуть бути унікальним артефактом (міграція 130): це той
+// самий рядок з прапорцем і полями артефакта, а не окремий запис в
+// equipment.artifacts — id лишається один для листа персонажа й колекцій.
+const ARTIFACT_FLAG_COLUMNS = ['is_artifact', 'creator', 'rarity'];
+
 const KINDS = {
   item: {
     table: 'equipment.items',
@@ -21,16 +27,20 @@ const KINDS = {
   weapon: {
     table: 'equipment.weapons',
     label: 'Зброю',
-    columns: ['damage_die', 'weapon_type', 'weapon_grip', 'modifier'],
+    // skill — навичка, що кидається зі зброєю; modifiers — власні
+    // модифікатори влучання (міграція 129).
+    columns: ['damage_die', 'weapon_type', 'weapon_grip', 'skill', 'modifiers', ...ARTIFACT_FLAG_COLUMNS],
+    artifactFlag: true,
     sortExpr: {
       damage_die: "NULLIF(regexp_replace(i.damage_die, '[^0-9]', '', 'g'), '')::int",
     },
-    filters: { weapon_type: 'i.weapon_type', modifier: 'i.modifier', damage_die: 'i.damage_die', weapon_grip: 'i.weapon_grip' },
+    filters: { weapon_type: 'i.weapon_type', skill: 'i.skill', damage_die: 'i.damage_die', weapon_grip: 'i.weapon_grip' },
   },
   armor: {
     table: 'equipment.armor',
     label: 'Обладунок',
-    columns: ['defense_value', 'armor_weight'],
+    columns: ['defense_value', 'armor_weight', ...ARTIFACT_FLAG_COLUMNS],
+    artifactFlag: true,
     sortExpr: { defense_value: 'i.defense_value' },
     filters: { armor_weight: 'i.armor_weight' },
   },
@@ -107,38 +117,38 @@ const UNION_COMMON = 'id, user_id, name, description, is_public, is_canonical, p
 // id (/equipment/:id у фронтенді, посилання з заклинань), де вид наперед
 // невідомий.
 const CATALOG_UNION = `(
-        SELECT ${UNION_COMMON}, 'item'::varchar AS type,
+        SELECT ${UNION_COMMON}, 'item'::varchar AS type, false AS is_artifact,
                NULL::varchar AS damage_die, NULL::varchar AS weapon_type,
-               NULL::varchar[] AS weapon_grip, NULL::varchar AS modifier,
+               NULL::varchar[] AS weapon_grip, NULL::varchar AS skill, NULL::jsonb AS modifiers,
                NULL::smallint AS defense_value, NULL::varchar AS armor_weight,
                NULL::varchar AS creator, NULL::varchar AS rarity,
                NULL::varchar AS effect, NULL::varchar AS potion_tier, NULL::varchar AS potion_size,
                NULL::smallint AS heal_die, NULL::smallint AS portions
         FROM equipment.items
         UNION ALL
-        SELECT ${UNION_COMMON}, 'weapon'::varchar,
-               damage_die, weapon_type, weapon_grip, modifier,
+        SELECT ${UNION_COMMON}, 'weapon'::varchar, is_artifact,
+               damage_die, weapon_type, weapon_grip, skill, modifiers,
                NULL::smallint, NULL::varchar,
-               NULL::varchar, NULL::varchar,
+               creator, rarity,
                NULL::varchar, NULL::varchar, NULL::varchar, NULL::smallint, NULL::smallint
         FROM equipment.weapons
         UNION ALL
-        SELECT ${UNION_COMMON}, 'armor'::varchar,
-               NULL::varchar, NULL::varchar, NULL::varchar[], NULL::varchar,
+        SELECT ${UNION_COMMON}, 'armor'::varchar, is_artifact,
+               NULL::varchar, NULL::varchar, NULL::varchar[], NULL::varchar, NULL::jsonb,
                defense_value, armor_weight,
-               NULL::varchar, NULL::varchar,
+               creator, rarity,
                NULL::varchar, NULL::varchar, NULL::varchar, NULL::smallint, NULL::smallint
         FROM equipment.armor
         UNION ALL
-        SELECT ${UNION_COMMON}, 'artifact'::varchar,
-               NULL::varchar, NULL::varchar, NULL::varchar[], NULL::varchar,
+        SELECT ${UNION_COMMON}, 'artifact'::varchar, true,
+               NULL::varchar, NULL::varchar, NULL::varchar[], NULL::varchar, NULL::jsonb,
                NULL::smallint, NULL::varchar,
                creator, rarity,
                NULL::varchar, NULL::varchar, NULL::varchar, NULL::smallint, NULL::smallint
         FROM equipment.artifacts
         UNION ALL
-        SELECT ${UNION_COMMON}, 'potion'::varchar,
-               NULL::varchar, NULL::varchar, NULL::varchar[], NULL::varchar,
+        SELECT ${UNION_COMMON}, 'potion'::varchar, false,
+               NULL::varchar, NULL::varchar, NULL::varchar[], NULL::varchar, NULL::jsonb,
                NULL::smallint, NULL::varchar,
                NULL::varchar, NULL::varchar,
                effect, potion_tier, potion_size, heal_die, portions
@@ -230,11 +240,27 @@ function normalize(column, data, kindConfig = null) {
   if (kindConfig?.defaults && column in kindConfig.defaults) return data[column] || kindConfig.defaults[column];
   // Кадр без зображення не має сенсу — і рядок JSON для jsonb-колонки.
   if (column === 'image_crop') return serializeImageCrop(data.image_url ? data.image_crop : null);
+  // Модифікатори зброї — jsonb, NOT NULL: «немає» це [], а не NULL.
+  if (column === 'modifiers') return serializeHitModifiers(data.modifiers);
+  // До міграції 129 навичка зброї називалась modifier — старі файли
+  // експорту/імпорту й клієнти ще можуть слати її під цим ключем.
+  if (column === 'skill') return data.skill ?? data.modifier ?? null;
+  // Прапорець артефакта (зброя/обладунок, міграція 130): творець і рідкість
+  // мають сенс лише разом із ним — без прапорця не зберігаємо.
+  if (column === 'is_artifact') return data.is_artifact === true;
+  if (kindConfig?.artifactFlag && (column === 'creator' || column === 'rarity') && data.is_artifact !== true) return null;
   return data[column] ?? null;
 }
 
 function createCatalogModel(kind) {
   const { table, columns, sortExpr, filters } = KINDS[kind];
+  // Перелік артефактів — не одна таблиця: до equipment.artifacts додаються
+  // зброя й обладунок із прапорцем is_artifact (міграція 130). Рядки тоді
+  // лишають свій справжній `type` (weapon/armor), за яким фронтенд веде на
+  // сторінку самого запису. Читання одного запису й запис — як завжди, у
+  // власній таблиці виду.
+  const isArtifactList = kind === 'artifact';
+  const listSource = isArtifactList ? CATALOG_UNION : table;
   const writeColumns = [...COMMON_COLUMNS, ...columns];
   const allSortExpr = { ...COMMON_SORT_EXPR, ...sortExpr };
 
@@ -250,6 +276,7 @@ function createCatalogModel(kind) {
       const conditions = query.scope === 'community'
         ? ['i.is_public = true', 'i.user_id <> $1', `NOT ${IS_CANONICAL_EXPR}`]
         : [isAdmin ? 'TRUE' : '(i.user_id = $1 OR i.is_public = true)'];
+      if (isArtifactList) conditions.push('i.is_artifact');
 
       if (query.scope === 'canonical') conditions.push(IS_CANONICAL_EXPR);
       else if (query.scope === 'user') conditions.push(`NOT ${IS_CANONICAL_EXPR}`);
@@ -276,13 +303,13 @@ function createCatalogModel(kind) {
       const { rows } = await pool.query(
         `SELECT i.*, (i.user_id = $1) AS is_owner,
                 ${IS_CANONICAL_EXPR} AS is_canonical, cu.username AS owner_username
-         FROM ${table} i
+         FROM ${listSource} i
          LEFT JOIN auth.users cu ON cu.id = i.user_id
          WHERE ${conditions.join(' AND ')}
          ORDER BY ${buildOrderBy(allSortExpr, query.sort, query.dir)}${limitClause}`,
         params
       );
-      return withType(rows, kind);
+      return isArtifactList ? rows : withType(rows, kind);
     },
 
     async findById(id, userId, isAdmin = false) {
@@ -403,11 +430,28 @@ function groupByKind(records) {
 
 const RARITY_VALUES = ['common', 'uncommon', 'rare', 'legendary'];
 
+// 'universal' + ключі 20 навичок (міграція 53 / 129) — CHECK на weapons.skill.
+const WEAPON_SKILLS = [
+  'universal',
+  'evasion', 'acrobatics', 'stealth', 'sleight_of_hand',
+  'strength', 'immunity', 'magic_sense', 'endurance',
+  'history', 'nature', 'erudition', 'mysticism',
+  'intuition', 'spellcasting', 'cleverness', 'perception',
+  'will', 'deception', 'artistry', 'persuasion',
+];
+
 // Значення з файлу імпорту не довірені: CHECK на колонці rarity завалив би
 // увесь багаторядковий INSERT через один кривий запис, тож невідому рідкість
 // скидаємо в NULL (запис імпортується, рідкість можна виправити вручну).
 function normalizeImported(column, row, kindConfig = null) {
-  if (column === 'rarity') return RARITY_VALUES.includes(row.rarity) ? row.rarity : null;
+  if (column === 'rarity') {
+    if (kindConfig?.artifactFlag && row.is_artifact !== true) return null;
+    return RARITY_VALUES.includes(row.rarity) ? row.rarity : null;
+  }
+  if (column === 'skill') {
+    const skill = row.skill ?? row.modifier;
+    return WEAPON_SKILLS.includes(skill) ? skill : null;
+  }
   // Невідомий рівень/розмір/ефект зілля — значення за замовчуванням.
   const allowed = kindConfig?.allowed?.[column];
   if (allowed && !allowed.includes(row[column])) return kindConfig.defaults[column];

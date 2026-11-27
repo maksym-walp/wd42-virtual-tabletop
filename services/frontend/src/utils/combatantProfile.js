@@ -77,7 +77,8 @@ export async function combatantWeapons(combatant, sheet) {
         equipment_id: e.equipment_id ?? e.id,
         name: e.item?.name ?? e.name,
         damage_die: e.item?.damage_die ?? e.damage_die,
-        modifier: e.item?.modifier ?? e.modifier ?? null,
+        skill: e.item?.skill ?? e.skill ?? null,
+        modifiers: e.item?.modifiers ?? e.modifiers ?? [],
         mastered: true, // НІПи освоєністю не переймаються
       }));
   }

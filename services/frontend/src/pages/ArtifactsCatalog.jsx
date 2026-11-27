@@ -6,7 +6,8 @@ import CatalogTabs from '../components/CatalogTabs';
 import ExportImportActions from '../components/ExportImportActions';
 import { getDomainTabs } from '../collectionsDomains';
 import ScopeFilter from '../components/ScopeFilter';
-import { RARITIES } from '../constants/artifacts';
+import { RARITIES, artifactHref } from '../constants/artifacts';
+import { EQUIPMENT_TYPES } from '../constants/equipment';
 import { useAuth } from '../context/AuthContext';
 import { downloadJsonFile } from '../utils/downloadJson';
 import { buildArtifactImportTemplate } from '../utils/equipmentImportTemplate';
@@ -23,6 +24,7 @@ import { CatalogPreview, EquipmentPreview } from '../components/catalog/previews
 
 const ARTIFACT_TABLE_COLUMNS = [
   { key: 'name', label: 'Назва', sortKey: 'name', render: (a) => a.name },
+  { key: 'kind', label: 'Вид', render: (a) => EQUIPMENT_TYPES[a.type]?.label ?? 'Артефакт' },
   { key: 'creator', label: 'Творець', render: (a) => a.creator ?? '—' },
   { key: 'rarity', label: 'Рідкість', sortKey: 'rarity', render: (a) => (a.rarity ? RARITIES[a.rarity]?.label : '—') },
   { key: 'price', label: 'Ціна', sortKey: 'price', render: (a) => a.price ?? '—' },
@@ -89,8 +91,9 @@ export default function ArtifactsCatalog() {
 
   useEffect(() => { fetchArtifacts(); }, [fetchArtifacts]);
 
-  // /export віддає усі чотири види спорядження — лишаємо лише артефакти й ті
-  // самі search/scope/sort/dir, що й у списку (рідкість фільтруємо на клієнті).
+  // /export віддає усі види спорядження — лишаємо лише артефакти (включно зі
+  // зброєю й обладунком з прапорцем) і ті самі search/scope/sort/dir, що й у
+  // списку (рідкість фільтруємо на клієнті).
   const handleExport = async () => {
     const params = new URLSearchParams({ sort, dir });
     if (search) params.set('search', search);
@@ -99,7 +102,7 @@ export default function ArtifactsCatalog() {
     try {
       const { data } = await api.get(`/api/equipment/export?${params}`);
       downloadJsonFile(
-        data.filter((row) => row.type === 'artifact' && (!rarity || row.rarity === rarity)),
+        data.filter((row) => row.is_artifact && (!rarity || row.rarity === rarity)),
         'artifacts_export.json',
       );
     } catch {
@@ -112,11 +115,11 @@ export default function ArtifactsCatalog() {
       alert('Файл має містити масив артефактів');
       return;
     }
-    // Імпорт сортує за type і мовчки пропускає невідомі — тож рядки без
-    // type: "artifact" (скажімо, зброя з іншого файлу) тут не пропускаємо.
-    const artifactsOnly = data.filter((row) => row?.type === 'artifact');
+    // Імпорт сортує за type і мовчки пропускає невідомі. Беремо лише артефакти:
+    // type "artifact" або зброя/обладунок з is_artifact: true.
+    const artifactsOnly = data.filter((row) => row?.type === 'artifact' || (row?.is_artifact && ['weapon', 'armor'].includes(row?.type)));
     if (artifactsOnly.length === 0) {
-      alert('У файлі немає записів із "type": "artifact"');
+      alert('У файлі немає артефактів ("type": "artifact" або зброя/обладунок з "is_artifact": true)');
       return;
     }
     try {
@@ -243,7 +246,7 @@ export default function ArtifactsCatalog() {
           items={artifacts}
           columns={selectMode ? [selectColumn(selected), ...ARTIFACT_TABLE_COLUMNS] : ARTIFACT_TABLE_COLUMNS}
           getKey={(a) => a.id}
-          getHref={selectMode ? undefined : (a) => `/equipment/artifacts/${a.id}`}
+          getHref={selectMode ? undefined : artifactHref}
           onRowClick={selectMode ? (a) => toggleSelected(a.id) : undefined}
           sort={sort} dir={dir} onSort={toggleSort} onRowHover={setHovered}
         />

@@ -51,7 +51,7 @@ describe('EffectsController.list', () => {
     CharacterStateModel.findSkills.mockResolvedValue([]);
     treeModifiersForMany.mockResolvedValue({});
     EquipmentModel.weaponsForMany.mockResolvedValue({
-      [ID1]: [{ equipment_id: 'w1', name: 'Меч', damage_die: 'd8', modifier: 'strength', mastered: true }],
+      [ID1]: [{ equipment_id: 'w1', name: 'Меч', damage_die: 'd8', skill: 'strength', modifiers: [], mastered: true }],
     });
 
     const res = mockRes();

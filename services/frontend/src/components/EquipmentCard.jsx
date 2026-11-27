@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { ARMOR_WEIGHTS, weaponModifierLabel } from '../constants/equipment';
+import { ARMOR_WEIGHTS, weaponSkillLabel } from '../constants/equipment';
+import { RARITIES } from '../constants/artifacts';
 import { htmlToPreviewText } from '../utils/richText';
 import AuthorBadge from './AuthorBadge';
 import CroppedImage from './ui/CroppedImage';
@@ -24,12 +25,18 @@ export default function EquipmentCard({ item, ...rest }) {
       )}
 
       <h3 className="px-3.5 pb-1 pt-2.5 font-display text-lg text-accent">{item.name}</h3>
+      {item.is_artifact && (
+        <p className="px-3.5 pb-1 text-xs italic text-gold">
+          Артефакт{item.rarity && RARITIES[item.rarity] ? ` · ${RARITIES[item.rarity].label}` : ''}
+          {item.creator ? ` · творець: ${item.creator}` : ''}
+        </p>
+      )}
       <AuthorBadge username={item.owner_username} variant="inline" className="px-3.5 pb-1" />
 
-      {(item.damage_die || item.modifier || item.defense_value != null || item.armor_weight || item.heal_die || item.price != null) && (
+      {(item.damage_die || item.skill || item.defense_value != null || item.armor_weight || item.heal_die || item.price != null) && (
         <StatGrid className="grid-cols-3">
           {item.damage_die && <StatBox label="Шкода" value={item.damage_die} />}
-          {item.modifier && <StatBox label="Модифікатор" value={weaponModifierLabel(item.modifier)} />}
+          {item.skill && <StatBox label="Навичка" value={weaponSkillLabel(item.skill)} />}
           {item.defense_value != null && <StatBox label="Захист" value={item.defense_value} />}
           {item.armor_weight && <StatBox label="Вага" value={ARMOR_WEIGHTS[item.armor_weight]?.label} />}
           {item.heal_die && <StatBox label="Зцілення" value={`d${item.heal_die}`} />}

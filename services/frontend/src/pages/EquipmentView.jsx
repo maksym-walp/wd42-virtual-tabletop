@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import api from '../api/client';
-import { EQUIPMENT_TYPES, EQUIPMENT_ENDPOINTS, EQUIPMENT_TYPE_PATHS, weaponModifierLabel, ARMOR_WEIGHTS } from '../constants/equipment';
+import { RARITIES } from '../constants/artifacts';
+import { EQUIPMENT_TYPES, EQUIPMENT_ENDPOINTS, EQUIPMENT_TYPE_PATHS, weaponSkillLabel, ARMOR_WEIGHTS } from '../constants/equipment';
 import usePotionOptions, { portionsWord } from '../hooks/usePotionOptions';
 import useWeaponOptions from '../hooks/useWeaponOptions';
 import { recordView, removeView } from '../utils/recentlyViewed';
@@ -14,6 +15,7 @@ import { useAuth } from '../context/AuthContext';
 import ShareButton from '../components/ShareButton';
 import ExportRecordButton from '../components/ExportRecordButton';
 import CroppedImage from '../components/ui/CroppedImage';
+import { NodeModifierList } from '../components/NodeModifiersPicker';
 
 export default function EquipmentView() {
   const { id } = useParams();
@@ -125,8 +127,10 @@ export default function EquipmentView() {
 
         <div className="self-start overflow-hidden rounded-lg border border-border bg-surface">
           <div className="grid grid-cols-2 gap-px border-b border-border bg-border sm:grid-cols-3">
+            {item.is_artifact && <SheetStat label="Артефакт" value={RARITIES[item.rarity]?.label ?? 'Так'} />}
+            {item.is_artifact && item.creator && <SheetStat label="Творець" value={item.creator} />}
             {item.damage_die && <SheetStat label="Кубик шкоди" value={item.damage_die} />}
-            {item.modifier && <SheetStat label="Модифікатор" value={weaponModifierLabel(item.modifier)} />}
+            {item.skill && <SheetStat label="Навичка" value={weaponSkillLabel(item.skill)} />}
             {item.weapon_type && <SheetStat label="Тип зброї" value={weaponTypesMap[item.weapon_type]?.label ?? item.weapon_type} />}
             {item.weapon_grip?.length > 0 && (
               <SheetStat
@@ -149,6 +153,12 @@ export default function EquipmentView() {
           {item.description && (
             <Section title="Опис">
               <SmartTextReader text={item.description} className="text-[0.95rem] leading-relaxed text-text" />
+            </Section>
+          )}
+
+          {item.type === 'weapon' && item.modifiers?.length > 0 && (
+            <Section title="Модифікатори влучання">
+              <div className="text-sm"><NodeModifierList modifiers={item.modifiers} /></div>
             </Section>
           )}
 

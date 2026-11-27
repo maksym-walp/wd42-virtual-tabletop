@@ -3,7 +3,7 @@ import {
   natureLabels, SPELL_COMPLEXITIES, RITUAL_TYPES, formatDuration as formatSpellDuration, spellForms,
 } from '../../constants/spellbook';
 import useSpellKinds from '../../hooks/useSpellKinds';
-import { EQUIPMENT_TYPES, ARMOR_WEIGHTS, weaponModifierLabel } from '../../constants/equipment';
+import { EQUIPMENT_TYPES, ARMOR_WEIGHTS, weaponSkillLabel } from '../../constants/equipment';
 import { RARITIES } from '../../constants/artifacts';
 import { ARCHETYPES } from '../../constants/characterSheet';
 import { formatDuration as formatAbilityDuration, abilityForms } from '../../constants/abilities';
@@ -109,15 +109,19 @@ export function EquipmentPreview({ item, artifact = false }) {
   const isArtifact = artifact || item.type === 'artifact';
   return (
     <PreviewCard
-      href={isArtifact ? `/equipment/artifacts/${item.id}` : `/equipment/${item.id}`}
+      href={item.type === 'artifact' || (artifact && !item.type) ? `/equipment/artifacts/${item.id}` : `/equipment/${item.id}`}
       image={item.thumbnail_url || item.image_url}
       imageCrop={item.image_crop}
-      badges={[isArtifact ? 'Артефакт' : EQUIPMENT_TYPES[item.type]?.label, RARITIES[item.rarity]?.label]}
+      badges={[
+        item.type === 'artifact' ? 'Артефакт' : EQUIPMENT_TYPES[item.type]?.label,
+        item.type !== 'artifact' && (isArtifact || item.is_artifact) && 'Артефакт',
+        RARITIES[item.rarity]?.label,
+      ]}
       title={item.name}
       subtitle={[item.creator && `Творець: ${item.creator}`, item.owner_username && `@${item.owner_username}`].filter(Boolean).join(' · ')}
       stats={[
         { label: 'Шкода', value: item.damage_die },
-        { label: 'Модифікатор', value: item.modifier && weaponModifierLabel(item.modifier) },
+        { label: 'Навичка', value: item.skill && weaponSkillLabel(item.skill) },
         { label: 'Захист', value: item.defense_value },
         { label: 'Вага', value: ARMOR_WEIGHTS[item.armor_weight]?.label },
         { label: 'Зцілення', value: item.heal_die && `d${item.heal_die} / порція` },

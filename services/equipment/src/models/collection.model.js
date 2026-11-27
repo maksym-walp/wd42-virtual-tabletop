@@ -13,7 +13,7 @@ const itemFields = `jsonb_build_object(
     'price', i.price, 'image_url', i.image_url, 'thumbnail_url', i.thumbnail_url, 'image_crop', i.image_crop,
     'weapon_type', i.weapon_type, 'weapon_grip', i.weapon_grip,
     'armor_weight', i.armor_weight,
-    'creator', i.creator, 'rarity', i.rarity
+    'creator', i.creator, 'rarity', i.rarity, 'is_artifact', i.is_artifact
   )`;
 
 const itemsSelect = `COALESCE(

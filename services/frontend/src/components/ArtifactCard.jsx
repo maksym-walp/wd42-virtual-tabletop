@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { RARITIES } from '../constants/artifacts';
+import { RARITIES, artifactHref } from '../constants/artifacts';
+import { EQUIPMENT_TYPES } from '../constants/equipment';
 import { htmlToPreviewText } from '../utils/richText';
 import AuthorBadge from './AuthorBadge';
 import CroppedImage from './ui/CroppedImage';
@@ -10,7 +11,7 @@ export default function ArtifactCard({ artifact, ...rest }) {
   return (
     <Link
       {...rest}
-      to={`/equipment/artifacts/${artifact.id}`}
+      to={artifactHref(artifact)}
       className="block overflow-hidden rounded-lg border border-border bg-surface"
       style={{ borderLeft: '4px solid var(--color-accent)' }}
     >
@@ -21,6 +22,11 @@ export default function ArtifactCard({ artifact, ...rest }) {
       )}
 
       <div className="flex items-center gap-2 border-b border-border bg-surface-hover px-3.5 py-2">
+        {EQUIPMENT_TYPES[artifact.type] && (
+          <span className="rounded border border-accent/40 px-1.5 py-0.5 text-[0.68rem] font-semibold text-accent">
+            {EQUIPMENT_TYPES[artifact.type].label}
+          </span>
+        )}
         {rarity && (
           <span className="rounded border border-border px-1.5 py-0.5 text-[0.68rem] font-semibold text-text-dim">
             {rarity.label}

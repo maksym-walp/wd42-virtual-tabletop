@@ -10,18 +10,21 @@ const EQUIPMENT_CATALOG = `(
         SELECT id, name, 'item'::varchar AS type,
                description, is_public, price, image_url,
                NULL::varchar AS damage_die, NULL::varchar AS weapon_type, NULL::varchar[] AS weapon_grip,
+               NULL::varchar AS skill, NULL::jsonb AS modifiers,
                NULL::smallint AS defense_value, NULL::varchar AS armor_weight
         FROM equipment.items
         UNION ALL
         SELECT id, name, 'weapon'::varchar,
                description, is_public, price, image_url,
                damage_die, weapon_type, weapon_grip,
+               skill, modifiers,
                NULL::smallint, NULL::varchar
         FROM equipment.weapons
         UNION ALL
         SELECT id, name, 'armor'::varchar,
                description, is_public, price, image_url,
                NULL::varchar, NULL::varchar, NULL::varchar[],
+               NULL::varchar, NULL::jsonb,
                defense_value, armor_weight
         FROM equipment.armor
       )`;

@@ -97,7 +97,7 @@ export default function ArtifactPrint() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    Promise.allSettled(ids.map((id) => api.get(`/api/equipment/artifacts/${id}`)))
+    Promise.allSettled(ids.map((id) => api.get(`/api/equipment/${id}`)))
       .then((results) => {
         if (cancelled) return;
         const ok = results.filter((r) => r.status === 'fulfilled').map((r) => r.value.data.item);

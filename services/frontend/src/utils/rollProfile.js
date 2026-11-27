@@ -78,7 +78,7 @@ export function applySituational(profile, chosen = []) {
 // Сходинка кубиків-модифікаторів — та сама, що в character-sheet/rules/stats.js.
 const LADDER = [null, 'd4', 'd6', 'd8', 'd10', 'd12'];
 
-function shiftRank(die, { mode, value }) {
+export function shiftRank(die, { mode, value }) {
   const step = mode === 'rank_up' ? value : -value;
   const idx = LADDER.indexOf(die);
   if (idx < 0) return step > 0 ? LADDER[1] : null;

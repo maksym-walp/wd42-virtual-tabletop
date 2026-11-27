@@ -1,4 +1,4 @@
-import { DAMAGE_DICE, ARMOR_WEIGHTS, WEAPON_MODIFIERS } from '../constants/equipment';
+import { DAMAGE_DICE, ARMOR_WEIGHTS, WEAPON_SKILLS } from '../constants/equipment';
 import { RARITIES } from '../constants/artifacts';
 
 // Шаблон для POST /api/equipment/import — з коментарями (JSONC), щоб людина
@@ -16,7 +16,7 @@ export function buildEquipmentImportTemplate(weaponTypes, weaponGrips) {
   const damageDiceList = DAMAGE_DICE.join(', ');
   const armorWeightList = Object.entries(ARMOR_WEIGHTS).map(([k, v]) => `${k} (${v.label})`).join(', ');
   const rarityList = Object.entries(RARITIES).map(([k, v]) => `${k} (${v.label})`).join(', ');
-  const modifierList = Object.entries(WEAPON_MODIFIERS).map(([k, v]) => `${k} (${v.label})`).join(', ');
+  const skillList = Object.entries(WEAPON_SKILLS).map(([k, v]) => `${k} (${v.label})`).join(', ');
 
   const exampleWeaponType = weaponTypes[0]?.key || 'melee';
   const exampleWeaponGrip = weaponGrips[0] ? `["${weaponGrips[0].key}"]` : '[]';
@@ -38,8 +38,15 @@ export function buildEquipmentImportTemplate(weaponTypes, weaponGrips) {
 //   weapon:   damage_die — один з: ${damageDiceList}
 //             weapon_type — один з: ${weaponTypeList}
 //             weapon_grip — масив ключів з: ${weaponGripList}
-//             modifier — ${modifierList}, або ключ будь-якого навику персонажа
+//             skill — яка навичка кидається зі зброєю: ${skillList}, або ключ будь-якого навику персонажа
+//             modifiers — необов'язковий масив модифікаторів влучання цієї зброї:
+//               { "mode": "bonus"|"adv"|"dis"|"wadv"|"wdis"|"bal"|"ext"|"rank_up"|"rank_down",
+//                 "value": число (лише для bonus/rank_up/rank_down), "situational": true/false,
+//                 "note": "коли діє" }
 //   armor:    defense_value — число; armor_weight — один з: ${armorWeightList}
+//   weapon/armor можуть бути й унікальним артефактом: is_artifact — true/false;
+//             тоді запис потрапляє і в перелік артефактів, а ще діють
+//             creator — рядок; rarity — один з: ${rarityList}
 //   artifact: creator — рядок; rarity — один з: ${rarityList}
 //   potion:   effect — "healing"; potion_tier — "tincture" (d4) | "decoction" (d6) |
 //             "balm" (d8) | "elixir" (d10) | "extract" (d12); potion_size — "ampoule" (1 порція) |
@@ -56,7 +63,11 @@ export function buildEquipmentImportTemplate(weaponTypes, weaponGrips) {
     "damage_die": "d6",
     "weapon_type": "${exampleWeaponType}",
     "weapon_grip": ${exampleWeaponGrip},
-    "modifier": "strength"
+    "skill": "strength",
+    "modifiers": [
+      { "mode": "bonus", "value": 1, "situational": false, "note": "" },
+      { "mode": "adv", "situational": true, "note": "проти тварин" }
+    ]
   }
 ]
 `;
