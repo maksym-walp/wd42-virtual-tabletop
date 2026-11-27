@@ -53,7 +53,7 @@ export default function EquipmentCatalog({ type }) {
     setSort('name');
     setDir('asc');
     setWeaponType('');
-    setModifier('');
+    setSkill('');
     setDamageDie('');
     setWeaponGrip('');
     setPotionTier('');
