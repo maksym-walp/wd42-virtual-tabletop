@@ -4,6 +4,7 @@ const MapController = require('../controllers/map.controller');
 const MapLensController = require('../controllers/map-lens.controller');
 const MapLensVersionController = require('../controllers/map-lens-version.controller');
 const MapPinController = require('../controllers/map-pin.controller');
+const MapRegionController = require('../controllers/map-region.controller');
 
 const router = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -34,5 +35,18 @@ router.get('/:mapId/pins', wrap(MapPinController.list));
 router.post('/:mapId/pins', wrap(MapPinController.add));
 router.patch('/:mapId/pins/:pinId', wrap(MapPinController.update));
 router.delete('/:mapId/pins/:pinId', wrap(MapPinController.remove));
+
+// A pin's own chronology (icon/level swaps, hidden years)
+router.post('/:mapId/pins/:pinId/versions', wrap(MapPinController.addVersion));
+router.patch('/:mapId/pins/:pinId/versions/:versionId', wrap(MapPinController.updateVersion));
+router.delete('/:mapId/pins/:pinId/versions/:versionId', wrap(MapPinController.removeVersion));
+
+// Regions placed on the map (style + per-region-version contours)
+router.get('/:mapId/regions', wrap(MapRegionController.list));
+router.post('/:mapId/regions', wrap(MapRegionController.add));
+router.patch('/:mapId/regions/:mapRegionId', wrap(MapRegionController.update));
+router.delete('/:mapId/regions/:mapRegionId', wrap(MapRegionController.remove));
+router.put('/:mapId/regions/:mapRegionId/shapes/:regionVersionId', wrap(MapRegionController.setShape));
+router.delete('/:mapId/regions/:mapRegionId/shapes/:regionVersionId', wrap(MapRegionController.removeShape));
 
 module.exports = router;

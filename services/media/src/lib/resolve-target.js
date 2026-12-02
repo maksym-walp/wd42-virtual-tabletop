@@ -9,6 +9,7 @@ const TARGETS = {
   'map-lenses':       { requiresId: true,  dir: (id) => `maps/${id}/lenses` },
   'map-preview':      { requiresId: true,  dir: (id) => `maps/${id}/preview` },
   'location':         { requiresId: false, dir: () => 'maps/locations' },
+  'region':           { requiresId: false, dir: () => 'maps/regions' },
   'marker-icon':      { requiresId: false, dir: () => 'maps/marker-icons' },
   'character':        { requiresId: true,  dir: (id) => `characters/${id}` },
   'item':             { requiresId: false, dir: () => 'items' },

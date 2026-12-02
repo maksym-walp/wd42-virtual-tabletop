@@ -1,39 +1,48 @@
 const pool = require('../config/db');
 
-// Per-pin, the location's DATED versions with only the fields the map needs to
-// render a marker over time (name label + icon + zoom level + type set) and to
-// know when the location exists ([start_year, end_year]). The base name / icon /
-// level / types come through as location_name / location_marker_* /
-// location_types — a NULL override on a version means "keep the base".
-// description / gm_note stay out: they're only read when a pin is clicked
-// (LocationDrawer fetches the full location then).
-const LOCATION_VERSIONS_AGG = `
+// A pin = a point on a map + a location. The pin owns the marker (icon +
+// zoom level), its visibility (lenses, campaigns, [start_year, end_year]
+// lifetime) and its own chronology (maps.map_pin_versions: inside the
+// lifetime a dated version may swap the icon/level or hide the pin).
+//
+// From the location only what the map needs to label and filter a marker is
+// joined: the base name/types (location_name / location_types) and its DATED
+// versions' name/types overrides (location_versions) — a NULL override means
+// "keep the base". description / gm_note stay out: pins are read by any
+// campaign member (LocationDrawer fetches the full location on click).
+const PIN_SELECT = `
+  p.*,
+  l.name  AS location_name,
+  l.types AS location_types,
   COALESCE((
     SELECT json_agg(json_build_object(
              'start_year', v.start_year,
              'end_year', v.end_year,
              'name', v.name,
-             'marker_icon', v.marker_icon,
-             'marker_level', v.marker_level,
              'types', v.types
            ) ORDER BY v.start_year ASC)
     FROM maps.location_versions v
     WHERE v.location_id = l.id AND v.start_year IS NOT NULL
-  ), '[]'::json) AS location_versions`;
+  ), '[]'::json) AS location_versions,
+  COALESCE((
+    SELECT json_agg(json_build_object(
+             'id', pv.id,
+             'start_year', pv.start_year,
+             'end_year', pv.end_year,
+             'marker_icon', pv.marker_icon,
+             'marker_level', pv.marker_level,
+             'is_hidden', pv.is_hidden
+           ) ORDER BY pv.start_year ASC)
+    FROM maps.map_pin_versions pv
+    WHERE pv.pin_id = p.id
+  ), '[]'::json) AS versions`;
 
 const MapPinModel = {
-  // Join the location for display labels. Deliberately excludes gm_note — pins
-  // are read by any campaign member, so no GM-only field may leak through here.
   // Unfiltered by lens_ids/visible_campaign_ids — for the map owner/admin, who
-  // sees every pin plus which campaigns each one belongs to (see access.canWriteMap).
+  // sees every pin plus which campaigns each one belongs to.
   async listByMap(mapId) {
     const { rows } = await pool.query(
-      `SELECT p.*,
-              l.name  AS location_name,
-              l.types AS location_types,
-              l.marker_icon  AS location_marker_icon,
-              l.marker_level AS location_marker_level,
-              ${LOCATION_VERSIONS_AGG}
+      `SELECT ${PIN_SELECT}
        FROM maps.map_pins p
        JOIN maps.locations l ON l.id = p.location_id
        WHERE p.map_id = $1
@@ -45,20 +54,11 @@ const MapPinModel = {
 
   // Same as listByMap, but drops any pin whose visible_campaign_ids is
   // non-empty and shares none of memberCampaignIds — for a regular reader
-  // (not the map owner/admin), who only ever sees pins with no campaign
-  // restriction, plus pins scoped to any campaign in memberCampaignIds
-  // (already verified as ones they're a member of — see
-  // access.memberCampaignIdsForMap). array_length(..., 1) IS NULL is the
-  // correct "is this array empty" check in Postgres — an empty array's
-  // length is NULL, not 0. `&&` is array overlap (shares at least one element).
+  // (not the map owner/admin). array_length(..., 1) IS NULL is the "is this
+  // array empty" check in Postgres; `&&` is array overlap.
   async listVisibleToPlayer(mapId, memberCampaignIds) {
     const { rows } = await pool.query(
-      `SELECT p.*,
-              l.name  AS location_name,
-              l.types AS location_types,
-              l.marker_icon  AS location_marker_icon,
-              l.marker_level AS location_marker_level,
-              ${LOCATION_VERSIONS_AGG}
+      `SELECT ${PIN_SELECT}
        FROM maps.map_pins p
        JOIN maps.locations l ON l.id = p.location_id
        WHERE p.map_id = $1
@@ -69,30 +69,43 @@ const MapPinModel = {
     return rows;
   },
 
-  // The controller supplies concrete min_zoom/max_zoom (defaulting them when
-  // omitted) and validated lens_ids/visible_campaign_ids arrays (defaulting
-  // to [] when omitted), so the model stays a plain INSERT.
-  async add(mapId, { locationId, x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear }) {
+  async findById(id, mapId) {
+    const { rows } = await pool.query(
+      `SELECT * FROM maps.map_pins WHERE id = $1 AND map_id = $2`,
+      [id, mapId]
+    );
+    return rows[0] || null;
+  },
+
+  // The controller supplies concrete, validated values (defaults applied).
+  async add(mapId, {
+    locationId, x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear, markerIcon, markerLevel,
+  }) {
     const { rows } = await pool.query(
       `INSERT INTO maps.map_pins
-         (map_id, location_id, x_coordinate, y_coordinate, min_zoom, max_zoom, lens_ids, visible_campaign_ids, start_year, end_year)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::uuid[], $8::uuid[], $9, $10)
+         (map_id, location_id, x_coordinate, y_coordinate, min_zoom, max_zoom, lens_ids, visible_campaign_ids,
+          start_year, end_year, marker_icon, marker_level)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::uuid[], $8::uuid[], $9, $10, $11, $12)
        RETURNING *`,
-      [mapId, locationId, x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear]
+      [mapId, locationId, x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear,
+        markerIcon ?? null, markerLevel ?? null]
     );
     return rows[0];
   },
 
   // Scope by both pin id AND map_id (defensive, like map-lens).
-  async update(id, mapId, { x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear }) {
+  async update(id, mapId, {
+    x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear, markerIcon, markerLevel,
+  }) {
     const { rows } = await pool.query(
       `UPDATE maps.map_pins
        SET x_coordinate = $3, y_coordinate = $4, min_zoom = $5, max_zoom = $6,
            lens_ids = $7::uuid[], visible_campaign_ids = $8::uuid[],
-           start_year = $9, end_year = $10, updated_at = NOW()
+           start_year = $9, end_year = $10, marker_icon = $11, marker_level = $12, updated_at = NOW()
        WHERE id = $1 AND map_id = $2
        RETURNING *`,
-      [id, mapId, x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear]
+      [id, mapId, x, y, minZoom, maxZoom, lensIds, visibleCampaignIds, startYear, endYear,
+        markerIcon ?? null, markerLevel ?? null]
     );
     return rows[0] || null;
   },

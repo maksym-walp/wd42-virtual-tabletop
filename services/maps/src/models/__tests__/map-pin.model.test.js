@@ -15,7 +15,8 @@ describe('MapPinModel.listByMap', () => {
     expect(sql).not.toMatch(/v\.description/); // per-version lore isn't needed to draw markers
     expect(sql).toMatch(/marker_icon/);
     expect(sql).toMatch(/marker_level/);
-    expect(sql).toMatch(/location_versions/); // dated presentation overrides per pin
+    expect(sql).toMatch(/location_versions/); // dated name/types overrides per pin
+    expect(sql).toMatch(/map_pin_versions/); // the pin's own chronology
     expect(params).toEqual(['m1']);
   });
 });
@@ -46,8 +47,8 @@ describe('MapPinModel.add', () => {
     });
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).toMatch(/INSERT INTO maps\.map_pins/);
-    expect(sql).toMatch(/lens_ids, visible_campaign_ids, start_year, end_year/);
-    expect(params).toEqual(['m1', 'loc1', 0.25, 0.75, 1, 5, ['lens-1'], [], 1200, null]);
+    expect(sql).toMatch(/lens_ids, visible_campaign_ids,\s+start_year, end_year, marker_icon, marker_level/);
+    expect(params).toEqual(['m1', 'loc1', 0.25, 0.75, 1, 5, ['lens-1'], [], 1200, null, null, null]);
   });
 });
 
@@ -62,7 +63,7 @@ describe('MapPinModel.update', () => {
     expect(sql).toMatch(/WHERE id = \$1 AND map_id = \$2/);
     expect(sql).toMatch(/lens_ids = \$7::uuid\[\], visible_campaign_ids = \$8::uuid\[\]/);
     expect(sql).toMatch(/start_year = \$9, end_year = \$10/);
-    expect(params).toEqual(['p1', 'm1', 0.1, 0.2, 0, 100, [], ['camp-1'], null, 1450]);
+    expect(params).toEqual(['p1', 'm1', 0.1, 0.2, 0, 100, [], ['camp-1'], null, 1450, null, null]);
   });
 });
 

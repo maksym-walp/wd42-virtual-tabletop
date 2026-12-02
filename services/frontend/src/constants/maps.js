@@ -1,5 +1,5 @@
-// Marker icons are per-location: either an uploaded image URL or an emoji.
-// There is no shared type/icon config file anymore.
+// Marker icons are per-PIN (a pin = a point on a map + a location): either an
+// uploaded image URL or an emoji. Locations/regions carry only lore.
 
 export const UNTYPED_KEY = 'other';
 export const DEFAULT_MARKER_LEVEL = 4;
@@ -46,9 +46,9 @@ export function resolveLensImage(versions, year) {
   return pick.image_url;
 }
 
-// A pin exists in `year` when the year falls inside its [start_year, end_year]
-// window (either bound null = unbounded that way). year === null (no active
-// year) means "show everything".
+// A pin / region placement exists in `year` when the year falls inside its
+// [start_year, end_year] lifetime (either bound null = unbounded that way).
+// year === null (no active year) means "show everything".
 export function pinVisibleInYear(pin, year) {
   if (year == null) return true;
   if (pin.start_year != null && year < pin.start_year) return false;
@@ -58,36 +58,43 @@ export function pinVisibleInYear(pin, year) {
 
 // The dated version "governing" `year`: the latest one whose start_year is at
 // or before `year`. null when `year` is before every dated version (or unset).
-// `versions` is dated-only, ascending (matches the compact per-pin
-// `location_versions` the map endpoint returns).
+// `versions` may contain an undated (base) entry — it is skipped.
 export function datedVersionAt(versions, year) {
   if (year == null || !versions?.length) return null;
   let pick = null;
   for (const v of versions) {
-    if (v.start_year != null && v.start_year <= year) pick = v;
+    if (v.start_year != null && v.start_year <= year && (!pick || v.start_year >= pick.start_year)) pick = v;
   }
   return pick;
 }
 
-// A pin's location exists at `year` iff it has been "born" (a dated version has
-// started) and not "ended" (the governing version's end_year, if set, hasn't
-// passed — this also covers gaps before the next version). Locations with no
-// dated versions always exist.
-export function pinExistsInYear(pin, year) {
-  if (year == null) return true;
-  const vs = pin.location_versions;
-  if (!vs?.length) return true;
-  if (year < vs[0].start_year) return false; // not born yet
-  const gov = datedVersionAt(vs, year);
-  if (gov && gov.end_year != null && year > gov.end_year) return false; // ended / gap
-  return true;
+// Like datedVersionAt, but only while the governing version's [start, end]
+// window still holds (an ended version no longer applies).
+export function activeDatedVersionAt(versions, year) {
+  const v = datedVersionAt(versions, year);
+  if (!v) return null;
+  if (v.end_year != null && year > v.end_year) return null;
+  return v;
 }
 
-// The chronological version of a location to show for `year`: the version
-// governing that year while its [start, end] window still holds; once a
-// version has ended it falls back to the base (start_year === null) version.
-// With no year / no dated version → base, then the earliest dated one.
-export function resolveLocationVersion(versions, year) {
+// The pin's own version in force at `year` (icon/level swap or hidden years).
+export function pinVersionAt(pin, year) {
+  return activeDatedVersionAt(pin.versions, year);
+}
+
+// A pin is shown at `year` when inside its lifetime and not hidden by the
+// version in force.
+export function pinShownInYear(pin, year) {
+  if (!pinVisibleInYear(pin, year)) return false;
+  return !pinVersionAt(pin, year)?.is_hidden;
+}
+
+// The chronological version of a record (location / region) to show for
+// `year`: the version governing that year while its [start, end] window still
+// holds; once a version has ended it falls back to the base (start_year ===
+// null) version. With no year / no dated version → base, then the earliest
+// dated one.
+export function resolveRecordVersion(versions, year) {
   if (!versions?.length) return null;
   const base = versions.find((v) => v.start_year == null) || null;
   if (year != null) {
@@ -102,24 +109,104 @@ export function resolveLocationVersion(versions, year) {
     .sort((a, b) => a.start_year - b.start_year);
   return base || dated[0] || null;
 }
+export const resolveLocationVersion = resolveRecordVersion;
 
-// A pin's effective marker at `year`: per-version override wins, else the base
-// (location_name / location_marker_icon / location_marker_level on the pin row).
+// A pin's effective marker at `year`: the pin's own version overrides icon /
+// level; the label follows the location's version name override.
 export function resolvePinMarker(pin, year) {
-  const v = datedVersionAt(pin.location_versions, year);
+  const pv = pinVersionAt(pin, year);
+  const lv = activeDatedVersionAt(pin.location_versions, year);
   return {
-    name: v?.name ?? pin.location_name,
-    icon: v?.marker_icon ?? pin.location_marker_icon,
-    level: v?.marker_level ?? pin.location_marker_level,
+    name: lv?.name ?? pin.location_name,
+    icon: pv?.marker_icon ?? pin.marker_icon,
+    level: pv?.marker_level ?? pin.marker_level,
   };
 }
 
-// A pin's effective type bucket keys at `year`: a version's `types` override
-// (non-null, may be []) wins over the base `location_types`.
+// A pin's effective type bucket keys at `year`: a location version's `types`
+// override (non-null, may be []) wins over the base `location_types`.
 export function resolvePinTypeKeys(pin, year) {
-  const v = datedVersionAt(pin.location_versions, year);
+  const v = activeDatedVersionAt(pin.location_versions, year);
   const types = (v && v.types != null) ? v.types : pin.location_types;
   return typeKeysOf(types);
+}
+
+// ---- Regions on a map -------------------------------------------------
+
+export const DEFAULT_REGION_COLOR = '#d4af37';
+export const DEFAULT_REGION_OPACITY = 0.25;
+
+// The region version in force at `year` (see resolveRecordVersion), from the
+// placement's compact region_versions.
+export function resolveRegionVersion(placement, year) {
+  return resolveRecordVersion(placement.region_versions, year);
+}
+
+// The contour to draw at `year`: the shape of the version in force; when that
+// version has no contour on this map, the contour of the nearest EARLIER
+// version that has one (borders persist until redrawn), then the base
+// version's, then any.
+export function resolveRegionShape(placement, year) {
+  const shapes = placement.shapes || [];
+  if (!shapes.length) return null;
+  const byVersion = new Map(shapes.map((s) => [s.region_version_id, s]));
+  const versions = placement.region_versions || [];
+  const current = resolveRegionVersion(placement, year);
+  if (current && byVersion.has(current.id)) return byVersion.get(current.id);
+  const base = versions.find((v) => v.start_year == null);
+  const startOf = current?.start_year ?? null;
+  const earlier = versions
+    .filter((v) => v.start_year != null && (startOf == null ? false : v.start_year < startOf) && byVersion.has(v.id))
+    .sort((a, b) => b.start_year - a.start_year);
+  if (earlier.length) return byVersion.get(earlier[0].id);
+  if (base && byVersion.has(base.id)) return byVersion.get(base.id);
+  return shapes[0];
+}
+
+// Effective { color, opacity, hidden } of a placement on the given lens.
+export function resolveRegionStyle(placement, lensId) {
+  const o = (lensId && placement.lens_styles?.[lensId]) || {};
+  return {
+    color: o.color || placement.color || DEFAULT_REGION_COLOR,
+    opacity: Number(o.fill_opacity ?? placement.fill_opacity ?? DEFAULT_REGION_OPACITY),
+    hidden: !!o.hidden,
+  };
+}
+
+// The region's name and type keys at `year`.
+export function resolveRegionLabel(placement, year) {
+  const v = resolveRegionVersion(placement, year);
+  return {
+    name: v?.name ?? placement.region_name,
+    typeKeys: typeKeysOf(v && v.types != null ? v.types : placement.region_types),
+  };
+}
+
+// Area-weighted centroid of a ring of [x, y] points (label anchor).
+export function ringCentroid(ring) {
+  let a = 0; let cx = 0; let cy = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    const f = x0 * y1 - x1 * y0;
+    a += f; cx += (x0 + x1) * f; cy += (y0 + y1) * f;
+  }
+  if (Math.abs(a) < 1e-12) {
+    const n = ring.length || 1;
+    return [ring.reduce((s, p) => s + p[0], 0) / n, ring.reduce((s, p) => s + p[1], 0) / n];
+  }
+  return [cx / (3 * a), cy / (3 * a)];
+}
+
+// Normalized area of a ring (to pick the biggest part for the label).
+export function ringArea(ring) {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, y0] = ring[i];
+    const [x1, y1] = ring[(i + 1) % ring.length];
+    sum += x0 * y1 - x1 * y0;
+  }
+  return Math.abs(sum) / 2;
 }
 
 // ---- Ruler: distance and area measurement -------------------------------

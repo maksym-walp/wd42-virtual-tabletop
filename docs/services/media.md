@@ -27,6 +27,7 @@ Delete-ендпоінта немає — це свідоме рішення, д�
 | `map-lenses`             | так (UUID)             | `maps/<entity_id>/lenses/`               | лінзи мап ([maps](maps.md)) |
 | `map-preview`            | так (UUID)             | `maps/<entity_id>/preview/`              | прев'ю мап |
 | `location`               | ні                     | `maps/locations/`                        | локації |
+| `region`                 | ні                     | `maps/regions/`                          | регіони |
 | `marker-icon`            | ні                     | `maps/marker-icons/`                     | іконки міток |
 | `character`              | так (UUID)             | `characters/<entity_id>/`                | портрети персонажів |
 | `item`                   | ні                     | `items/`                                 | каталоги (спорядження, заклинання, вміння, НІПи, істоти…) |

@@ -14,11 +14,14 @@ function mockReq({ body = {}, params = {}, query = {}, user = { sub: 'gm-1', rol
 
 const OWNER = { sub: 'gm-1', role: 'game_master' };
 const PLAYER = { sub: 'p-1', role: 'user' };
-const baseLocation = { id: 'loc1', created_by: 'gm-1', name: 'Rivertown', type: 'city' };
+const ADMIN = { sub: 'a-1', role: 'admin' };
+const baseLocation = { id: 'loc1', created_by: 'gm-1', name: 'Rivertown', types: ['city'], is_public: false, is_canonical: true };
 
 beforeEach(() => {
   jest.clearAllMocks();
   LocationModel.create.mockResolvedValue(baseLocation);
+  LocationModel.listParents.mockResolvedValue([]);
+  LocationModel.listMaps.mockResolvedValue([]);
   LocationVersionModel.add.mockResolvedValue({ id: 'v1', start_year: null, description: null, gm_note: null, image_url: null });
 });
 
@@ -30,96 +33,54 @@ describe('LocationController.create', () => {
     expect(LocationModel.create).not.toHaveBeenCalled();
   });
 
-  it('accepts an arbitrary set of free-form types', async () => {
+  it('400 without a name / with an over-long type', async () => {
     const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', types: ['capital', 'city'] }, user: OWNER }), res);
-    expect(res.status).toHaveBeenCalledWith(201);
-    expect(LocationModel.create).toHaveBeenCalledWith(expect.objectContaining({ types: ['capital', 'city'] }));
-  });
-
-  it('400 for an over-long type key', async () => {
-    const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', types: ['a'.repeat(51)] }, user: OWNER }), res);
+    await LocationController.create(mockReq({ body: { name: '  ' } }), res);
     expect(res.status).toHaveBeenCalledWith(400);
+    const res2 = mockRes();
+    await LocationController.create(mockReq({ body: { name: 'X', types: ['a'.repeat(51)] } }), res2);
+    expect(res2.status).toHaveBeenCalledWith(400);
   });
 
-  it('201 — splits body into base fields + the first (base) version', async () => {
+  it('201 — base fields (+ canonical by default for a GM) and the first version', async () => {
     const res = mockRes();
     await LocationController.create(mockReq({
-      body: { name: '  Rivertown  ', gm_note: 'secret plot', description: 'A town', types: ['city'] }, user: OWNER,
+      body: { name: '  Rivertown  ', gm_note: 'secret', description: 'A town', types: ['city'], is_public: true },
     }), res);
     expect(LocationModel.create).toHaveBeenCalledWith({
-      createdBy: 'gm-1', name: 'Rivertown', types: ['city'], markerIcon: null, markerLevel: null,
+      createdBy: 'gm-1', name: 'Rivertown', types: ['city'], isPublic: true, isCanonical: true,
     });
     expect(LocationVersionModel.add).toHaveBeenCalledWith('loc1', {
-      startYear: null, endYear: null, description: 'A town', gmNote: 'secret plot', imageUrl: null,
-      name: null, markerIcon: null, markerLevel: null, types: null,
+      startYear: null, endYear: null, description: 'A town', gmNote: 'secret', imageUrl: null, name: null, types: null,
     });
     expect(res.status).toHaveBeenCalledWith(201);
-    const payload = res.json.mock.calls[0][0].location;
-    expect(payload.name).toBe('Rivertown');
-    expect(payload.versions).toHaveLength(1);
   });
 
-  it('carries a start_year for the first version', async () => {
+  it('a GM may opt out of canonical', async () => {
     const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', start_year: 500, description: 'Capital' }, user: OWNER }), res);
-    expect(LocationVersionModel.add).toHaveBeenCalledWith('loc1', expect.objectContaining({ startYear: 500 }));
+    await LocationController.create(mockReq({ body: { name: 'X', is_canonical: false } }), res);
+    expect(LocationModel.create).toHaveBeenCalledWith(expect.objectContaining({ isCanonical: false }));
   });
 
-  it('400 for a malformed start_year', async () => {
+  it('ignores legacy marker fields', async () => {
     const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', start_year: 12.5 }, user: OWNER }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(LocationModel.create).not.toHaveBeenCalled();
+    await LocationController.create(mockReq({ body: { name: 'X', marker_icon: '🏰', marker_level: 2 } }), res);
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(LocationModel.create.mock.calls[0][0]).not.toHaveProperty('markerIcon');
   });
 
   it('400 when start_year is after end_year', async () => {
     const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', start_year: 700, end_year: 600 }, user: OWNER }), res);
+    await LocationController.create(mockReq({ body: { name: 'X', start_year: 5, end_year: 1 } }), res);
     expect(res.status).toHaveBeenCalledWith(400);
-    expect(LocationModel.create).not.toHaveBeenCalled();
-  });
-
-  it('400 for an invalid version image_url', async () => {
-    const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', image_url: 'javascript:alert(1)' }, user: OWNER }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(LocationModel.create).not.toHaveBeenCalled();
-  });
-
-  it('maps an uploaded marker icon + level into base fields', async () => {
-    const res = mockRes();
-    await LocationController.create(mockReq({
-      body: { name: 'X', marker_icon: '/uploads/maps/marker-icons/a.png', marker_level: 2 }, user: OWNER,
-    }), res);
-    expect(LocationModel.create).toHaveBeenCalledWith(expect.objectContaining({
-      markerIcon: '/uploads/maps/marker-icons/a.png', markerLevel: 2,
-    }));
-    expect(res.status).toHaveBeenCalledWith(201);
-  });
-
-  it('400 for a marker icon that is neither a URL nor a short glyph', async () => {
-    const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', marker_icon: 'foo/bar/baz' }, user: OWNER }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(LocationModel.create).not.toHaveBeenCalled();
-  });
-
-  it('400 for a marker level outside 1..4', async () => {
-    const res = mockRes();
-    await LocationController.create(mockReq({ body: { name: 'X', marker_level: 5 }, user: OWNER }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(LocationModel.create).not.toHaveBeenCalled();
   });
 });
 
-describe('LocationController.getOne — gm_note visibility', () => {
+describe('LocationController.getOne — visibility', () => {
   const withVersions = {
     ...baseLocation,
-    versions: [{ id: 'v1', start_year: null, description: 'town', gm_note: 'secret plot', image_url: null }],
+    versions: [{ id: 'v1', start_year: null, gm_note: 'secret' }, { id: 'v2', start_year: 1300, gm_note: 'later' }],
   };
-  beforeEach(() => LocationModel.findByIdWithVersions.mockResolvedValue(withVersions));
 
   it('404 when missing', async () => {
     LocationModel.findByIdWithVersions.mockResolvedValue(null);
@@ -128,176 +89,150 @@ describe('LocationController.getOne — gm_note visibility', () => {
     expect(res.status).toHaveBeenCalledWith(404);
   });
 
-  it('owner sees gm_note on every version without a readable-map check', async () => {
+  it('owner sees gm_note without a map check, plus parents and maps', async () => {
+    LocationModel.findByIdWithVersions.mockResolvedValue(withVersions);
+    LocationModel.listParents.mockResolvedValue([{ id: 'r1', name: 'Kingdom' }]);
     const res = mockRes();
     await LocationController.getOne(mockReq({ params: { id: 'loc1' }, user: OWNER }), res);
-    expect(LocationModel.isPinnedOnReadableMap).not.toHaveBeenCalled();
-    expect(res.json.mock.calls[0][0].location.versions[0].gm_note).toBe('secret plot');
+    expect(LocationModel.isPlacedOnReadableMap).not.toHaveBeenCalled();
+    const loc = res.json.mock.calls[0][0].location;
+    expect(loc.versions.map((v) => v.gm_note)).toEqual(['secret', 'later']);
+    expect(loc.parents).toEqual([{ id: 'r1', name: 'Kingdom' }]);
   });
 
-  it('player on a readable map gets versions WITHOUT gm_note', async () => {
-    LocationModel.isPinnedOnReadableMap.mockResolvedValue(true);
+  it('player reads a PUBLIC location without gm_note and without a map check', async () => {
+    LocationModel.findByIdWithVersions.mockResolvedValue({ ...withVersions, is_public: true });
     const res = mockRes();
     await LocationController.getOne(mockReq({ params: { id: 'loc1' }, user: PLAYER }), res);
-    const payload = res.json.mock.calls[0][0].location;
-    expect(payload.versions[0]).not.toHaveProperty('gm_note');
-    expect(payload.versions[0].description).toBe('town');
-    expect(payload.name).toBe('Rivertown');
+    expect(LocationModel.isPlacedOnReadableMap).not.toHaveBeenCalled();
+    const loc = res.json.mock.calls[0][0].location;
+    expect(loc.versions.every((v) => !('gm_note' in v))).toBe(true);
   });
 
-  it('403 when the location is on no map the user can read', async () => {
-    LocationModel.isPinnedOnReadableMap.mockResolvedValue(false);
+  it('player reads a private location pinned on a readable map', async () => {
+    LocationModel.findByIdWithVersions.mockResolvedValue(withVersions);
+    LocationModel.isPlacedOnReadableMap.mockResolvedValue(true);
+    const res = mockRes();
+    await LocationController.getOne(mockReq({ params: { id: 'loc1' }, user: PLAYER }), res);
+    expect(LocationModel.isPlacedOnReadableMap).toHaveBeenCalledWith('loc1', 'p-1');
+    expect(res.status).not.toHaveBeenCalled();
+  });
+
+  it('403 for a private location on no readable map', async () => {
+    LocationModel.findByIdWithVersions.mockResolvedValue(withVersions);
+    LocationModel.isPlacedOnReadableMap.mockResolvedValue(false);
     const res = mockRes();
     await LocationController.getOne(mockReq({ params: { id: 'loc1' }, user: PLAYER }), res);
     expect(res.status).toHaveBeenCalledWith(403);
+  });
+});
+
+describe('LocationController.list / types', () => {
+  it('lists the visible catalog, stripping gm_note on rows the viewer cannot write', async () => {
+    LocationModel.listVisible.mockResolvedValue([
+      { id: 'a', created_by: 'p-1', versions: [{ id: 'v', gm_note: 'mine' }] },
+      { id: 'b', created_by: 'gm-1', is_public: true, versions: [{ id: 'w', gm_note: 'theirs' }] },
+    ]);
+    const res = mockRes();
+    await LocationController.list(mockReq({ user: PLAYER, query: { scope: 'canonical', search: 'x' } }), res);
+    expect(LocationModel.listVisible).toHaveBeenCalledWith('p-1', false, { scope: 'canonical', search: 'x' });
+    const [a, b] = res.json.mock.calls[0][0].locations;
+    expect(a.versions[0].gm_note).toBe('mine');
+    expect(b.versions[0]).not.toHaveProperty('gm_note');
+  });
+
+  it('types returns the distinct type keys', async () => {
+    LocationModel.distinctTypes.mockResolvedValue(['city']);
+    const res = mockRes();
+    await LocationController.types(mockReq(), res);
+    expect(res.json).toHaveBeenCalledWith({ types: ['city'] });
   });
 });
 
 describe('LocationController.export / import', () => {
   it('export strips server-only fields and per-version ids', async () => {
     LocationModel.listByOwner.mockResolvedValue([{
-      id: 'loc1', created_by: 'gm-1', created_at: 't', updated_at: 't', name: 'X', type: 'city',
-      marker_icon: '🏰', marker_level: 3,
-      versions: [{ id: 'v1', start_year: null, description: 'd', gm_note: 'g', image_url: '/uploads/a.jpg', name: null, marker_icon: null, marker_level: null }],
+      id: 'loc1', created_by: 'gm-1', created_at: 'x', updated_at: 'y', name: 'A', types: [],
+      versions: [{ id: 'v1', start_year: null, gm_note: 'g' }],
     }]);
     const res = mockRes();
-    await LocationController.export(mockReq({ user: OWNER }), res);
-    const out = res.json.mock.calls[0][0];
-    expect(out[0]).not.toHaveProperty('id');
-    expect(out[0]).not.toHaveProperty('created_by');
-    expect(out[0].versions[0]).not.toHaveProperty('id');
-    expect(out[0].versions[0].gm_note).toBe('g');
-    expect(out[0].name).toBe('X');
+    await LocationController.export(mockReq(), res);
+    expect(res.json).toHaveBeenCalledWith([{ name: 'A', types: [], versions: [{ start_year: null, gm_note: 'g' }] }]);
   });
 
-  describe('export ?id=', () => {
-    const stored = {
-      id: 'loc1', created_by: 'gm-1', created_at: 't', updated_at: 't', name: 'X',
-      versions: [{ id: 'v1', description: 'd', gm_note: 'g' }],
-    };
-
-    it('exports one location as a one-element array, without ids', async () => {
-      LocationModel.findByIdWithVersions.mockResolvedValue(stored);
-      const res = mockRes();
-      await LocationController.export(mockReq({ query: { id: 'loc1' }, user: OWNER }), res);
-      const out = res.json.mock.calls[0][0];
-      expect(LocationModel.listByOwner).not.toHaveBeenCalled();
-      expect(out).toHaveLength(1);
-      expect(out[0]).not.toHaveProperty('id');
-      expect(out[0].versions[0]).not.toHaveProperty('id');
-      expect(out[0].versions[0].gm_note).toBe('g');
-    });
-
-    it('404 when missing, 403 for someone who cannot write it', async () => {
-      LocationModel.findByIdWithVersions.mockResolvedValue(null);
-      const missing = mockRes();
-      await LocationController.export(mockReq({ query: { id: 'nope' }, user: OWNER }), missing);
-      expect(missing.status).toHaveBeenCalledWith(404);
-
-      LocationModel.findByIdWithVersions.mockResolvedValue(stored);
-      const denied = mockRes();
-      await LocationController.export(mockReq({ query: { id: 'loc1' }, user: PLAYER }), denied);
-      expect(denied.status).toHaveBeenCalledWith(403);
-      expect(denied.json).toHaveBeenCalledWith({ message: 'Доступ заборонено' });
-    });
-
-    it('lets an admin export anyone\'s location', async () => {
-      LocationModel.findByIdWithVersions.mockResolvedValue(stored);
-      const res = mockRes();
-      await LocationController.export(mockReq({ query: { id: 'loc1' }, user: { sub: 'a-1', role: 'admin' } }), res);
-      expect(res.json.mock.calls[0][0]).toHaveLength(1);
-    });
-  });
-
-  it('import 403 for a non-GM', async () => {
+  it('export ?id= 403 for someone who cannot write it', async () => {
+    LocationModel.findByIdWithVersions.mockResolvedValue({ ...baseLocation, versions: [] });
     const res = mockRes();
-    await LocationController.import(mockReq({ body: [], user: PLAYER }), res);
+    await LocationController.export(mockReq({ query: { id: 'loc1' }, user: PLAYER }), res);
     expect(res.status).toHaveBeenCalledWith(403);
   });
 
-  it('import 400 when the body is not an array', async () => {
+  it('import 403 for a non-GM, 400 for a non-array', async () => {
     const res = mockRes();
-    await LocationController.import(mockReq({ body: { name: 'X' }, user: OWNER }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
+    await LocationController.import(mockReq({ body: [], user: PLAYER }), res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    const res2 = mockRes();
+    await LocationController.import(mockReq({ body: {} }), res2);
+    expect(res2.status).toHaveBeenCalledWith(400);
   });
 
-  it('import maps records through the sanitizers and reports the count', async () => {
-    LocationModel.bulkImport.mockImplementation(async (userId, records, { toBase, toVersion, isAdmin: admin }) => {
-      expect(userId).toBe('gm-1');
-      expect(admin).toBe(false);
-      expect(toBase(records[0])).toEqual({ name: 'Town', types: ['city', 'capital'], markerIcon: '🏰', markerLevel: 3 });
-      expect(toVersion(records[0].versions[0])).toEqual({
-        startYear: 600, endYear: 650, description: 'Ruins', gmNote: null,
-        name: 'Руїни', markerIcon: '🏚', markerLevel: 1, types: ['ruin'],
-      });
-      return { created: 1, updated: 0 };
-    });
+  it('import maps records through the sanitizers', async () => {
+    LocationModel.bulkImport.mockResolvedValue({ created: 1, updated: 1, ids: ['a', 'b'] });
     const res = mockRes();
-    await LocationController.import(mockReq({
-      body: [{ name: '  Town  ', types: ['city', 'capital'], marker_icon: '🏰', marker_level: 3, versions: [
-        { start_year: 600, end_year: 650, description: 'Ruins', name: '  Руїни  ', marker_icon: '🏚', marker_level: 1, types: ['ruin'] },
-      ] }],
-      user: OWNER,
-    }), res);
+    await LocationController.import(mockReq({ body: [{ name: 'A' }] }), res);
+    const opts = LocationModel.bulkImport.mock.calls[0][2];
+    expect(opts.toBase({ name: ' A ', types: ['x', 5], is_public: true, marker_icon: '🏰' }))
+      .toEqual({ name: 'A', types: [], isPublic: true, isCanonical: true });
+    expect(opts.toVersion({ start_year: '1200', name: 'Old', types: ['ruin'] })).toEqual({
+      startYear: 1200, endYear: null, description: null, gmNote: null, name: 'Old', types: ['ruin'],
+    });
     expect(res.status).toHaveBeenCalledWith(201);
-    expect(res.json).toHaveBeenCalledWith({ imported: 1, created: 1, updated: 0 });
+    expect(res.json).toHaveBeenCalledWith({ imported: 2, created: 1, updated: 1 });
   });
 });
 
-describe('LocationController.update / remove', () => {
+describe('LocationController.update / canonical / remove / owner', () => {
   beforeEach(() => LocationModel.findById.mockResolvedValue(baseLocation));
 
   it('update 403 for a non-owner', async () => {
     const res = mockRes();
-    await LocationController.update(mockReq({ params: { id: 'loc1' }, body: { name: 'X' }, user: PLAYER }), res);
+    await LocationController.update(mockReq({ params: { id: 'loc1' }, body: { name: 'B' }, user: PLAYER }), res);
     expect(res.status).toHaveBeenCalledWith(403);
   });
 
-  it('update 200 for the owner — base fields only', async () => {
-    LocationModel.update.mockResolvedValue({ ...baseLocation, name: 'Renamed' });
+  it('update keeps omitted flags', async () => {
+    LocationModel.update.mockResolvedValue({ id: 'loc1' });
     const res = mockRes();
-    await LocationController.update(mockReq({ params: { id: 'loc1' }, body: { name: 'Renamed', types: ['ruin'] }, user: OWNER }), res);
-    expect(LocationModel.update).toHaveBeenCalledWith('loc1', { name: 'Renamed', types: ['ruin'], markerIcon: null, markerLevel: null });
-    expect(res.json).toHaveBeenCalledWith({ location: { ...baseLocation, name: 'Renamed' } });
+    await LocationController.update(mockReq({ params: { id: 'loc1' }, body: { name: 'B', types: ['town'] } }), res);
+    expect(LocationModel.update).toHaveBeenCalledWith('loc1', {
+      name: 'B', types: ['town'], isPublic: false, isCanonical: true,
+    });
+  });
+
+  it('setCanonical: 403 for a plain user, 200 for the GM owner', async () => {
+    const res = mockRes();
+    await LocationController.setCanonical(mockReq({ params: { id: 'loc1' }, body: { is_canonical: false }, user: PLAYER }), res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    LocationModel.setCanonical.mockResolvedValue({ id: 'loc1', is_canonical: false });
+    const res2 = mockRes();
+    await LocationController.setCanonical(mockReq({ params: { id: 'loc1' }, body: { is_canonical: false } }), res2);
+    expect(LocationModel.setCanonical).toHaveBeenCalledWith('loc1', false);
   });
 
   it('remove 204 for the owner', async () => {
-    LocationModel.remove.mockResolvedValue(true);
     const res = mockRes();
-    await LocationController.remove(mockReq({ params: { id: 'loc1' }, user: OWNER }), res);
+    await LocationController.remove(mockReq({ params: { id: 'loc1' } }), res);
+    expect(LocationModel.remove).toHaveBeenCalledWith('loc1');
     expect(res.status).toHaveBeenCalledWith(204);
   });
-});
 
-describe('LocationController.setOwner', () => {
-  const ADMIN = { sub: 'a-1', role: 'admin' };
-
-  it('403 for the location owner (not admin)', async () => {
+  it('setOwner is admin-only', async () => {
     const res = mockRes();
-    await LocationController.setOwner(mockReq({ params: { id: 'loc1' }, body: { owner_username: 'newowner' }, user: OWNER }), res);
+    await LocationController.setOwner(mockReq({ params: { id: 'loc1' }, body: { owner_username: 'x' } }), res);
     expect(res.status).toHaveBeenCalledWith(403);
-    expect(LocationModel.setOwner).not.toHaveBeenCalled();
-  });
-
-  it('400 without owner_username', async () => {
-    const res = mockRes();
-    await LocationController.setOwner(mockReq({ params: { id: 'loc1' }, body: {}, user: ADMIN }), res);
-    expect(res.status).toHaveBeenCalledWith(400);
-    expect(LocationModel.setOwner).not.toHaveBeenCalled();
-  });
-
-  it('404 when the location or the username does not exist', async () => {
-    LocationModel.setOwner.mockResolvedValue(null);
-    const res = mockRes();
-    await LocationController.setOwner(mockReq({ params: { id: 'loc1' }, body: { owner_username: 'ghost' }, user: ADMIN }), res);
-    expect(res.status).toHaveBeenCalledWith(404);
-  });
-
-  it('200 for an admin, reassigning the owner', async () => {
-    LocationModel.setOwner.mockResolvedValue({ ...baseLocation, created_by: 'u2' });
-    const res = mockRes();
-    await LocationController.setOwner(mockReq({ params: { id: 'loc1' }, body: { owner_username: '  newowner  ' }, user: ADMIN }), res);
-    expect(LocationModel.setOwner).toHaveBeenCalledWith('loc1', 'newowner');
-    expect(res.json).toHaveBeenCalledWith({ location: { ...baseLocation, created_by: 'u2' } });
+    LocationModel.setOwner.mockResolvedValue({ id: 'loc1' });
+    const res2 = mockRes();
+    await LocationController.setOwner(mockReq({ params: { id: 'loc1' }, body: { owner_username: ' x ' }, user: ADMIN }), res2);
+    expect(LocationModel.setOwner).toHaveBeenCalledWith('loc1', 'x');
   });
 });

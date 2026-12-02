@@ -31,6 +31,7 @@ const COLLECTION_KINDS = {
   abilities: 'ability_collection',
   bestiary: 'creature_collection',
   npcs: 'npc_collection',
+  maps: 'map_collection',
 };
 
 async function searchCollections(q, limit) {
@@ -123,12 +124,21 @@ export const ENTITY_SERVICES = [
   },
   {
     key: 'maps',
-    label: 'Локації',
+    label: 'Локації та регіони',
+    // Каталоги maps (власні + публічні) — кешований список кожного виду.
     async search(q, limit) {
-      const all = await cached('list:locations', () => mapsApi.listLocations());
-      return filterByName(all, q, limit).map((l) => ({
-        kind: 'location', id: l.id, name: l.name, meta: (l.types || []).join(' · ') || 'Локація',
-      }));
+      const [locations, regions] = await Promise.all([
+        cached('list:locations', () => mapsApi.listLocations()),
+        cached('list:regions', () => mapsApi.listRegions()),
+      ]);
+      return [
+        ...filterByName(locations, q, limit).map((l) => ({
+          kind: 'location', id: l.id, name: l.name, meta: (l.types || []).join(' · ') || 'Локація',
+        })),
+        ...filterByName(regions, q, limit).map((r) => ({
+          kind: 'region', id: r.id, name: r.name, meta: ['Регіон', ...(r.types || [])].join(' · '),
+        })),
+      ];
     },
   },
   {

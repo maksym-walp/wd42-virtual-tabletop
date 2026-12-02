@@ -5,11 +5,13 @@ const CampaignMembershipModel = require('../models/campaign-membership.model');
 // Standalone maps: no campaign coupling. Access is owner + public + role-based,
 // mirroring the artifacts/spellbook catalog pattern (created_by + is_public).
 
+const CANONICAL_ROLES = ['game_master', 'admin'];
+
 function isAdmin(user) {
   return user.role === 'admin';
 }
 
-// Only game masters and admins may create maps and locations.
+// Only game masters and admins may create maps, locations and regions.
 function canCreate(user) {
   return user.role === 'game_master' || isAdmin(user);
 }
@@ -22,9 +24,29 @@ function canWriteMap(map, user) {
   return map.created_by === user.sub || isAdmin(user);
 }
 
-// Location write AND gm_note visibility: owner or admin.
-function canWriteLocation(location, user) {
-  return location.created_by === user.sub || isAdmin(user);
+// Record (location / region) write AND gm_note visibility: owner or admin.
+function canWriteRecord(record, user) {
+  return record.created_by === user.sub || isAdmin(user);
+}
+// Kept under the old name — pins/versions code reads naturally with it.
+const canWriteLocation = canWriteRecord;
+
+// The cheap part of record read access (no DB): owner, admin, or public. The
+// "placed on a readable map" part needs a query (Model.isPlacedOnReadableMap).
+function canSeeRecordDirectly(record, user) {
+  return canWriteRecord(record, user) || record.is_public === true;
+}
+
+// is_canonical may be set/toggled only by a GM/admin (same rule as equipment's
+// requireCanonicalManager) who may also write the row.
+function canManageCanonical(user) {
+  return CANONICAL_ROLES.includes(user?.role);
+}
+
+// is_canonical for a newly created record: only a GM/admin may set it, and for
+// them it defaults to on (the create form shows a pre-ticked checkbox).
+function canonicalOnCreate(user, body) {
+  return canManageCanonical(user) && body?.is_canonical !== false;
 }
 
 // Returns the row untouched for elevated viewers; otherwise omits gm_note.
@@ -34,13 +56,13 @@ function stripGmNote(row, elevated) {
   return rest;
 }
 
-// Shapes a location response: the base row plus its chronological `versions`.
-// gm_note lives per-version now, so it's stripped from every version for
-// non-owner/non-admin viewers.
-function serializeLocation(base, versions, elevated) {
+// Shapes a record response: the base row plus its chronological `versions`,
+// gm_note stripped from every version for non-owner/non-admin viewers.
+function serializeRecord(base, versions, elevated) {
   const { versions: _drop, ...rest } = base;
   return { ...rest, versions: (versions || []).map((v) => stripGmNote(v, elevated)) };
 }
+const serializeLocation = serializeRecord;
 
 // Loads a map or answers 404 itself and returns null.
 // Usage: `const map = await loadMapOr404(mapId, res); if (!map) return;`
@@ -67,15 +89,33 @@ async function memberCampaignIdsForMap(mapId, userId) {
   return CampaignMembershipModel.memberCampaignIdsForMap(mapId, userId);
 }
 
+// lens_ids are same-schema (unlike visible_campaign_ids), so they CAN be
+// validated to actually belong to this map, not just be UUID-shaped.
+async function assertLensesBelongToMap(lensIds, mapId) {
+  if (!lensIds.length) return {};
+  const lenses = await MapLensModel.listByMap(mapId);
+  const ownLensIds = new Set(lenses.map((l) => l.id));
+  const unknown = lensIds.filter((id) => !ownLensIds.has(id));
+  if (unknown.length > 0) return { error: 'lens_ids має містити лише шари цієї мапи' };
+  return {};
+}
+
 module.exports = {
+  CANONICAL_ROLES,
   isAdmin,
   canCreate,
   canReadMap,
   canWriteMap,
+  canWriteRecord,
   canWriteLocation,
+  canSeeRecordDirectly,
+  canManageCanonical,
+  canonicalOnCreate,
   stripGmNote,
+  serializeRecord,
   serializeLocation,
   loadMapOr404,
   loadLensOr404,
   memberCampaignIdsForMap,
+  assertLensesBelongToMap,
 };

@@ -50,7 +50,7 @@ import CampaignList from './pages/CampaignList';
 import CampaignNew from './pages/CampaignNew';
 import CampaignDetail from './pages/CampaignDetail';
 import MapList from './pages/MapList';
-import LocationLibrary from './pages/LocationLibrary';
+import RecordLibrary from './pages/RecordLibrary';
 import MapView from './pages/MapView';
 import ChronologyList from './pages/ChronologyList';
 import ChronologyBuilder from './pages/ChronologyBuilder';
@@ -58,7 +58,7 @@ import ChronologyView from './pages/ChronologyView';
 import ChronologyEvents from './pages/ChronologyEvents';
 import ChronologyEventView from './pages/ChronologyEventView';
 import ChronologyEventForm from './pages/ChronologyEventForm';
-import LocationDetail from './pages/LocationDetail';
+import RecordDetail from './pages/RecordDetail';
 import StatBlockList from './pages/StatBlockList';
 import StatBlockForm from './pages/StatBlockForm';
 import StatBlockView from './pages/StatBlockView';
@@ -137,7 +137,13 @@ function AppShell() {
           <Route path="/campaigns/new" element={<PrivateRoute><CampaignNew /></PrivateRoute>} />
           <Route path="/campaigns/:id" element={<PrivateRoute><CampaignDetail /></PrivateRoute>} />
           <Route path="/maps" element={<PrivateRoute><MapList /></PrivateRoute>} />
-          <Route path="/maps/locations" element={<PrivateRoute><LocationLibrary /></PrivateRoute>} />
+          <Route path="/maps/locations" element={<PrivateRoute><RecordLibrary kind="location" /></PrivateRoute>} />
+          <Route path="/maps/regions" element={<PrivateRoute><RecordLibrary key="region" kind="region" /></PrivateRoute>} />
+          <Route path="/maps/collections" element={<PrivateRoute><CollectionsList domainKey="maps" /></PrivateRoute>} />
+          <Route path="/maps/collections/new" element={<PrivateRoute><CollectionForm domainKey="maps" /></PrivateRoute>} />
+          <Route path="/maps/collections/public/:id" element={<CollectionView domainKey="maps" publicView />} />
+          <Route path="/maps/collections/:id" element={<PrivateRoute><CollectionView domainKey="maps" /></PrivateRoute>} />
+          <Route path="/maps/collections/:id/edit" element={<PrivateRoute><CollectionForm domainKey="maps" /></PrivateRoute>} />
           <Route path="/maps/:id" element={<PrivateRoute><MapView /></PrivateRoute>} />
           <Route path="/chronology" element={<PrivateRoute><ChronologyList /></PrivateRoute>} />
           <Route path="/chronology/:id/build" element={<PrivateRoute><ChronologyBuilder /></PrivateRoute>} />
@@ -150,7 +156,8 @@ function AppShell() {
           <Route path="/chronology/:id/events/:eventId/edit" element={<PrivateRoute><ChronologyEventForm /></PrivateRoute>} />
           {/* Раніше «Події» були підвкладкою календаря; старі посилання (внутрішні лінки в текстах) ведуть на нову вкладку. */}
           <Route path="/chronology/:id/events" element={<PrivateRoute><LegacyCalendarEventsRedirect /></PrivateRoute>} />
-          <Route path="/locations/:id" element={<PrivateRoute><LocationDetail /></PrivateRoute>} />
+          <Route path="/locations/:id" element={<PrivateRoute><RecordDetail kind="location" /></PrivateRoute>} />
+          <Route path="/regions/:id" element={<PrivateRoute><RecordDetail key="region" kind="region" /></PrivateRoute>} />
 
           {/* Компендіум — вікі-довідник: види/підвиди, раси/народи. */}
           <Route path="/compendium" element={<PrivateRoute><CompendiumTaxonomyList /></PrivateRoute>} />

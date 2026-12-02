@@ -8,6 +8,7 @@ import { buildSpellbookImportTemplate } from '../utils/spellbookImportTemplate';
 import { buildEquipmentImportTemplate } from '../utils/equipmentImportTemplate';
 import { buildNpcsImportTemplate } from '../utils/npcsImportTemplate';
 import { buildBestiaryImportTemplate } from '../utils/bestiaryImportTemplate';
+import { buildMapsCollectionRecordTemplate } from '../utils/locationImportTemplate';
 
 // Імпорт колекцій у списку колекцій кожного каталогу: кнопка «Імпорт» з тим
 // самим меню, що й у каталогах (шаблон / файл / вставити код). Шаблон
@@ -29,6 +30,10 @@ const DOMAIN_TEXT = {
   npcs: {
     endpoint: '/api/npcs/collections/import', collectionsLabel: 'НІПи', recordsLabel: 'НІПів',
     example: { name: 'Приклад: Мешканці корчми', description: 'Постійні відвідувачі й персонал' },
+  },
+  maps: {
+    endpoint: '/api/maps/collections/import', collectionsLabel: 'мапи', recordsLabel: 'локацій і регіонів',
+    example: { name: 'Приклад: Північні землі', description: 'Локації й регіони півночі' },
   },
   bestiary: {
     endpoint: '/api/bestiary/collections/import', collectionsLabel: 'бестіарій', recordsLabel: 'істот',
@@ -83,6 +88,7 @@ const STATIC_TEMPLATES = {
   abilities: buildAbilitiesImportTemplate,
   npcs: buildNpcsImportTemplate,
   bestiary: buildBestiaryImportTemplate,
+  maps: buildMapsCollectionRecordTemplate,
 };
 
 export default function CollectionImportActions({ domainKey, onImported }) {

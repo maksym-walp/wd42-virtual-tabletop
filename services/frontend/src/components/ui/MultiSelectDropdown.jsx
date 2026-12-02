@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Plus, Search } from 'lucide-react';
 import { inputClass } from './Field';
 
 // Closed-by-default dropdown for picking several values out of a fixed list
@@ -17,10 +17,20 @@ import { inputClass } from './Field';
 // tracked via the trigger button's live viewport rect (recomputed on
 // scroll/resize while open) since `fixed` positioning no longer benefits
 // from the button's own offset parent.
-export default function MultiSelectDropdown({ options, value, onChange, placeholder = 'Не обрано' }) {
+//
+// Optional extras (used by the map type picker):
+// - `searchable` — a filter box at the top of the popover;
+// - `onCreate(text)` — when the typed text matches no option, a
+//   "+ Додати «…»" row creates it (the caller adds it to options/value).
+export default function MultiSelectDropdown({
+  options, value, onChange, placeholder = 'Не обрано', searchable = false, onCreate, createLabel = 'Додати',
+}) {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState(null);
+  const [query, setQuery] = useState('');
   const buttonRef = useRef(null);
+
+  useEffect(() => { if (!open) setQuery(''); }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -42,6 +52,16 @@ export default function MultiSelectDropdown({ options, value, onChange, placehol
 
   const toggle = (key) => {
     onChange(value.includes(key) ? value.filter((v) => v !== key) : [...value, key]);
+  };
+
+  const q = query.trim().toLowerCase();
+  const visibleOptions = q ? options.filter((o) => String(o.label).toLowerCase().includes(q)) : options;
+  const canCreate = !!onCreate && !!q && !options.some((o) => String(o.label).toLowerCase() === q);
+  const create = () => {
+    const text = query.trim();
+    if (!text) return;
+    onCreate(text);
+    setQuery('');
   };
 
   const label = value.length
@@ -71,7 +91,40 @@ export default function MultiSelectDropdown({ options, value, onChange, placehol
             className="fixed z-[60] max-h-64 overflow-y-auto rounded-lg border border-border bg-surface shadow-xl"
             style={{ top: rect.top, left: rect.left, width: rect.width }}
           >
-            {options.map((o) => (
+            {(searchable || onCreate) && (
+              <div className="sticky top-0 flex items-center gap-2 border-b border-border bg-surface px-3 py-2">
+                <Search size={14} className="shrink-0 text-text-dim" />
+                <input
+                  autoFocus
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (canCreate) create();
+                      else if (visibleOptions.length === 1) toggle(visibleOptions[0].key);
+                    } else if (e.key === 'Escape') {
+                      setOpen(false);
+                    }
+                  }}
+                  placeholder={onCreate ? 'Пошук або новий…' : 'Пошук…'}
+                  className="min-w-0 flex-1 bg-transparent text-sm text-text placeholder:text-text-dim focus:outline-none"
+                />
+              </div>
+            )}
+            {canCreate && (
+              <button
+                type="button"
+                onClick={create}
+                className="flex w-full items-center gap-2.5 border-b border-border px-3.5 py-2.5 text-left text-sm text-accent hover:bg-surface-hover"
+              >
+                <Plus size={14} /> {createLabel} «{query.trim()}»
+              </button>
+            )}
+            {visibleOptions.length === 0 && !canCreate && (
+              <div className="px-3.5 py-2.5 text-sm text-text-dim">Нічого не знайдено</div>
+            )}
+            {visibleOptions.map((o) => (
               <label
                 key={o.key}
                 className="flex cursor-pointer items-center gap-2.5 border-b border-border px-3.5 py-2.5 text-sm text-text last:border-b-0 hover:bg-surface-hover"

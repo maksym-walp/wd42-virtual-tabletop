@@ -137,6 +137,33 @@
   transform: scale(1.2);
 }
 
+/* Region name label (permanent Leaflet tooltip at the contour's centre). */
+.leaflet-tooltip.walp-region-label {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  color: var(--color-text);
+  font-family: var(--font-display, inherit);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 3px var(--color-surface), 0 0 6px var(--color-surface);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.leaflet-tooltip.walp-region-label::before {
+  display: none;
+}
+
+/* Draggable vertex handle of a region contour being edited. */
+.walp-vertex {
+  background: var(--color-surface);
+  border: 2px solid var(--color-gold, #d4af37);
+  border-radius: 9999px;
+  cursor: move;
+}
+
 /* Hide the scrollbar on the location image slider (still scrollable/swipeable). */
 .no-scrollbar {
   scrollbar-width: none;

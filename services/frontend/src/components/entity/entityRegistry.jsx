@@ -10,7 +10,7 @@ import { spellWithForm } from '../../constants/spellbook';
 import { abilityWithForm } from '../../constants/abilities';
 import { ARCHETYPES } from '../../constants/characterSheet';
 import { raceLabel } from '../../utils/characterRace';
-import { resolveLocationVersion } from '../../constants/maps';
+import { resolveRecordVersion } from '../../constants/maps';
 import { eventDateRangeLabel } from '../../utils/chronologyEvent';
 import { cached } from './memoCache';
 import {
@@ -65,6 +65,31 @@ const collectionKind = (domainKey, label) => {
     ),
   };
 };
+
+// Локація / регіон сервісу maps: назва/опис/типи — з базової версії (без
+// «поточного року» мапи); регіон показує ще, до чого входить.
+function mapRecordKind(kind, label, basePath, get) {
+  return {
+    service: 'maps',
+    label,
+    basePath,
+    fetch: async (id) => {
+      const rec = await get(id);
+      const version = resolveRecordVersion(rec.versions, null);
+      const types = version && version.types != null ? version.types : (rec.types || []);
+      return { ...rec, name: version?.name || rec.name, version, types };
+    },
+    Preview: ({ data }) => (
+      <SimplePreview
+        image={data.version?.image_url}
+        badges={[label, ...data.types]}
+        title={data.name}
+        subtitle={data.parents?.length ? `Входить до: ${data.parents.map((p) => p.name).join(', ')}` : null}
+        description={data.version?.description}
+      />
+    ),
+  };
+}
 
 export const ENTITY_KINDS = {
   spell: {
@@ -139,26 +164,8 @@ export const ENTITY_KINDS = {
       />
     ),
   },
-  location: {
-    service: 'maps',
-    label: 'Локація',
-    basePath: '/locations',
-    // Назва/опис/типи — з базової версії (без «поточного року» мапи).
-    fetch: async (id) => {
-      const loc = await mapsApi.getLocation(id);
-      const version = resolveLocationVersion(loc.versions, null);
-      const types = version && version.types != null ? version.types : (loc.types || []);
-      return { ...loc, name: version?.name || loc.name, version, types };
-    },
-    Preview: ({ data }) => (
-      <SimplePreview
-        image={data.version?.image_url}
-        badges={['Локація', ...data.types]}
-        title={data.name}
-        description={data.version?.description}
-      />
-    ),
-  },
+  location: mapRecordKind('location', 'Локація', '/locations', (id) => mapsApi.getLocation(id)),
+  region: mapRecordKind('region', 'Регіон', '/regions', (id) => mapsApi.getRegion(id)),
   // Подія хронології: id тут складений — `календар:подія[:кампанія]` (так він
   // зберігається в посиланнях у текстах), а посилання веде на сторінку події
   // /chronology/<календар>/events/<подія>. Старі посилання на вкладку «Події»
@@ -211,6 +218,7 @@ export const ENTITY_KINDS = {
   ability_collection: collectionKind('abilities', 'вміння'),
   creature_collection: collectionKind('bestiary', 'бестіарій'),
   npc_collection: collectionKind('npcs', 'НІПи'),
+  map_collection: collectionKind('maps', 'локації й регіони'),
 };
 
 // Типовий вид — одна сторінка `${basePath}/<uuid>` (+ ?form=…); подія задає

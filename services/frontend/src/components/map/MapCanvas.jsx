@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MapContainer, ImageOverlay, Marker, Polyline, Polygon, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, ImageOverlay, Marker, Polyline, Polygon, CircleMarker, Tooltip, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { levelThreshold, isIconUrl, DEFAULT_MARKER_LEVEL, resolvePinMarker } from '../../constants/maps';
+import {
+  levelThreshold, isIconUrl, DEFAULT_MARKER_LEVEL, resolvePinMarker,
+  resolveRegionShape, resolveRegionStyle, resolveRegionLabel, ringArea, ringCentroid,
+} from '../../constants/maps';
 
 // Flat images use L.CRS.Simple: [lat, lng] = [y, x], latitude grows upward.
 // Pins are stored normalized (0..1), y measured from the TOP, so we flip y.
@@ -87,7 +90,7 @@ function PinMarkers({ pins, dims, year, onSelect }) {
         icon={buildIcon(marker.icon)}
         title={marker.name || undefined}
         keyboard
-        eventHandlers={{ click: () => onSelect(pin.location_id) }}
+        eventHandlers={{ click: () => onSelect(pin.location_id, pin.id) }}
       />
     ));
 }
@@ -171,11 +174,130 @@ function RulerPath({ points, closed, dims }) {
   );
 }
 
+// Regions placed on the map: the contour of the region version in force at
+// `year` (resolveRegionShape), styled per active lens (map colour/opacity with
+// lens overrides), optional name label at the biggest part's centroid. Not
+// interactive while another tool is capturing clicks — a click on a polygon
+// would otherwise also select the region.
+function RegionPolygons({ regions, dims, year, lensId, interactive, selectedId, onSelect }) {
+  return regions.map((placement) => {
+    const shape = resolveRegionShape(placement, year);
+    if (!shape?.polygons?.length) return null;
+    const style = resolveRegionStyle(placement, lensId);
+    if (style.hidden) return null;
+    const { name } = resolveRegionLabel(placement, year);
+    const rings = shape.polygons.map((ring) => ring.map(([x, y]) => normToLatLng({ x, y }, dims)));
+    const biggest = shape.polygons.reduce((best, r) => (ringArea(r) > ringArea(best) ? r : best), shape.polygons[0]);
+    const [cx, cy] = ringCentroid(biggest);
+    const selected = placement.id === selectedId;
+    return (
+      <Polygon
+        key={`${placement.id}-${interactive ? 'i' : 'n'}`}
+        positions={rings}
+        interactive={interactive}
+        bubblingMouseEvents={false}
+        pathOptions={{
+          color: style.color,
+          weight: selected ? 3 : 1.5,
+          opacity: 0.9,
+          fillColor: style.color,
+          fillOpacity: style.opacity,
+          dashArray: selected ? '6 4' : undefined,
+        }}
+        eventHandlers={interactive ? { click: () => onSelect(placement) } : undefined}
+      >
+        {placement.show_label && name && (
+          <Tooltip
+            permanent
+            direction="center"
+            className="walp-region-label"
+            position={normToLatLng({ x: cx, y: cy }, dims)}
+            interactive={false}
+          >
+            {name}
+          </Tooltip>
+        )}
+      </Polygon>
+    );
+  });
+}
+
+const VERTEX_ICON = L.divIcon({ className: 'walp-vertex', iconSize: [12, 12], iconAnchor: [6, 6] });
+
+// Region contour editing: finished parts (`rings`, closed) with draggable
+// vertices, plus the part being drawn (`current`, open) — clicks append to it
+// and a click near its first point (>= 3 points) closes it into a new part.
+function RegionDraft({ draft, dims, color, onPick, onCloseRing, onMoveVertex, onRemoveVertex }) {
+  const map = useMap();
+  useMapEvents({
+    click(e) {
+      const pts = draft.current;
+      if (pts.length >= 3) {
+        const firstScreen = map.latLngToContainerPoint(normToLatLng(pts[0], dims));
+        if (firstScreen.distanceTo(map.latLngToContainerPoint(e.latlng)) <= RULER_CLOSE_SNAP_PX) {
+          onCloseRing();
+          return;
+        }
+      }
+      const x = Math.min(1, Math.max(0, e.latlng.lng / dims.w));
+      const y = Math.min(1, Math.max(0, 1 - e.latlng.lat / dims.h));
+      onPick({ x, y });
+    },
+  });
+  const toLL = (p) => normToLatLng(p, dims);
+  return (
+    <>
+      {draft.rings.map((ring, ri) => (
+        <Polygon
+          key={`ring-${ri}`}
+          positions={ring.map(toLL)}
+          interactive={false}
+          pathOptions={{ color, weight: 2, fillColor: color, fillOpacity: 0.2 }}
+        />
+      ))}
+      {draft.rings.map((ring, ri) => ring.map((p, pi) => (
+        <Marker
+          key={`v-${ri}-${pi}`}
+          position={toLL(p)}
+          icon={VERTEX_ICON}
+          draggable
+          eventHandlers={{
+            dragend: (e) => {
+              const ll = e.target.getLatLng();
+              onMoveVertex(ri, pi, {
+                x: Math.min(1, Math.max(0, ll.lng / dims.w)),
+                y: Math.min(1, Math.max(0, 1 - ll.lat / dims.h)),
+              });
+            },
+            contextmenu: () => onRemoveVertex(ri, pi),
+          }}
+        />
+      )))}
+      {draft.current.length > 0 && (
+        <>
+          <Polyline positions={draft.current.map(toLL)} pathOptions={{ color, weight: 2, dashArray: '4 4' }} />
+          {draft.current.map((p, i) => (
+            <CircleMarker
+              key={`c-${i}`}
+              center={toLL(p)}
+              radius={i === 0 ? 6 : 4}
+              interactive={false}
+              pathOptions={{ color, fillColor: color, fillOpacity: 1 }}
+            />
+          ))}
+        </>
+      )}
+    </>
+  );
+}
+
 export default function MapCanvas({
   imageUrl, pins, year = null, focusLocationId, onSelect, placing = false, onMapClick,
   calibrating = false, calibPoints = [], onCalibPick,
   measuring = false, rulerPoints = [], rulerClosed = false, onRulerPick, onRulerCloseLoop,
   onDimsChange,
+  regions = [], activeLensId = null, selectedRegionId = null, onSelectRegion,
+  draft = null, draftColor = '#d4af37', onDraftPick, onDraftCloseRing, onDraftMoveVertex, onDraftRemoveVertex,
 }) {
   // url + pixel size are committed together, on load — never a render where the
   // overlay URL and the bounds belong to different images (that mismatch was
@@ -237,6 +359,15 @@ export default function MapCanvas({
           setUrl on prop change, so switching image must remount the overlay. */}
       <ImageOverlay key={img.url} url={img.url} bounds={bounds} />
       <MapController bounds={bounds} />
+      <RegionPolygons
+        regions={regions}
+        dims={img}
+        year={year}
+        lensId={activeLensId}
+        interactive={!placing && !measuring && !calibrating && !draft && !!onSelectRegion}
+        selectedId={selectedRegionId}
+        onSelect={(p) => onSelectRegion?.(p)}
+      />
       <PinMarkers pins={pins} dims={img} year={year} onSelect={onSelect} />
       <FocusController focusLocationId={focusLocationId} pins={pins} dims={img} year={year} />
       {onMapClick && <ClickToPlace enabled={placing} dims={img} onPick={onMapClick} />}
@@ -252,6 +383,17 @@ export default function MapCanvas({
         />
       )}
       {measuring && <RulerPath points={rulerPoints} closed={rulerClosed} dims={img} />}
+      {draft && (
+        <RegionDraft
+          draft={draft}
+          dims={img}
+          color={draftColor}
+          onPick={onDraftPick}
+          onCloseRing={onDraftCloseRing}
+          onMoveVertex={onDraftMoveVertex}
+          onRemoveVertex={onDraftRemoveVertex}
+        />
+      )}
     </MapContainer>
   );
 }

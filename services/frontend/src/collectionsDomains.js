@@ -3,6 +3,7 @@ import abilitiesApi from './api/abilities';
 import spellbookApi from './api/spellbook';
 import npcsApi from './api/npcs';
 import bestiaryApi from './api/bestiary';
+import { locationsApi, regionsApi } from './api/maps';
 import { createCollectionsApi } from './api/collections';
 import { EQUIPMENT_TYPES } from './constants/equipment';
 import { RARITIES } from './constants/artifacts';
@@ -167,6 +168,37 @@ export const COLLECTION_DOMAINS = {
       { key: 'npc',        label: 'НІП',      newPath: '/npcs/new' },
       { key: 'faction',    label: 'Фракція',  newPath: '/npcs/factions/new' },
       { key: 'collection', label: 'Колекція', newPath: '/npcs/collections/new' },
+    ],
+  },
+  // Мапи: колекції тримають і локації, і регіони разом (item.kind). Кожна
+  // мапа має власну автоколекцію (collection.map_id), куди сервіс сам додає
+  // всі закріплені на ній локації й розміщені регіони.
+  maps: {
+    title: 'Мапи',
+    basePath: '/maps',
+    itemLabel: 'записів',
+    collectionsApi: createCollectionsApi('/api/maps/collections/'),
+    catalogApi: {
+      getAll: async () => {
+        const [locations, regions] = await Promise.all([locationsApi.list(), regionsApi.list()]);
+        return [
+          ...locations.map((l) => ({ ...l, kind: 'location' })),
+          ...regions.map((r) => ({ ...r, kind: 'region' })),
+        ].sort((a, b) => a.name.localeCompare(b.name, 'uk'));
+      },
+    },
+    itemIdField: 'item_id',
+    itemLink: (item) => (item.kind === 'region' ? `/regions/${item.id}` : `/locations/${item.id}`),
+    itemMeta: (item) => [item.kind === 'region' ? 'Регіон' : 'Локація', ...(item.types || [])].join(' · '),
+    supportsPrerequisites: false,
+    tabs: [
+      { to: '/maps', label: 'Мапи', end: true },
+      { to: '/maps/locations', label: 'Локації' },
+      { to: '/maps/regions', label: 'Регіони' },
+      { to: '/maps/collections', label: 'Колекції' },
+    ],
+    kindSwitch: [
+      { key: 'collection', label: 'Колекція', newPath: '/maps/collections/new' },
     ],
   },
 };

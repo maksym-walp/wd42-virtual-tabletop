@@ -1,23 +1,25 @@
 import { useRef, useState } from 'react';
 import { Upload, X } from 'lucide-react';
 import mediaApi, { MAX_UPLOAD_BYTES, ACCEPTED_IMAGE_TYPES } from '../../api/media';
-import { isIconUrl } from '../../constants/maps';
 import { inputClass } from '../ui/Field';
 import Button from '../ui/Button';
 import SmartTextarea from '../ui/SmartTextarea';
-import MarkerIcon from './MarkerIcon';
-import TypeTagsInput from './TypeTagsInput';
+import TypeMultiSelect from './TypeMultiSelect';
 
-// Controlled editor for ONE chronological version of a location.
-// value = { start_year, end_year, description, gm_note, image_url, name,
-//           marker_icon, marker_level, types }.
+const KIND_TEXT = {
+  location: { name: 'назва локації', types: 'як у локації', typesKeep: 'Типи локації без змін.', image: 'Зображення локації', card: 'картці локації', upload: 'location' },
+  region: { name: 'назва регіону', types: 'як у регіону', typesKeep: 'Типи регіону без змін.', image: 'Зображення регіону', card: 'картці регіону', upload: 'region' },
+};
+
+// Controlled editor for ONE chronological version of a lore record
+// (`kind` 'location' | 'region').
+// value = { start_year, end_year, description, gm_note, image_url, name, types }.
 // `isBase` (the undated base version): hides the year window and the
-// name/marker/types overrides — those live on the location row itself.
-export default function LocationVersionFields({ value, onChange, isBase = false }) {
+// name/types overrides — those live on the record row itself.
+export default function RecordVersionFields({ value, onChange, isBase = false, kind = 'location', knownTypes = [] }) {
+  const t = KIND_TEXT[kind] || KIND_TEXT.location;
   const fileRef = useRef(null);
-  const markerRef = useRef(null);
   const [uploading, setUploading] = useState(false);
-  const [markerUploading, setMarkerUploading] = useState(false);
   const [error, setError] = useState('');
   const set = (patch) => onChange({ ...value, ...patch });
 
@@ -35,9 +37,8 @@ export default function LocationVersionFields({ value, onChange, isBase = false 
     }
   };
 
-  const emojiValue = isIconUrl(value.marker_icon) ? '' : (value.marker_icon || '');
-  // An undated version row is the "base" version — its name / marker / types
-  // live on the location itself, so only offer the overrides once it's dated.
+  // An undated version row is the "base" version — its name / types live on
+  // the record itself, so only offer the overrides once it's dated.
   const undated = value.start_year == null || value.start_year === '';
   const showOverrides = !isBase && !undated;
 
@@ -74,7 +75,7 @@ export default function LocationVersionFields({ value, onChange, isBase = false 
           <span className="text-xs font-semibold uppercase tracking-wide text-text-dim">Назва в цей період</span>
           <input
             className={inputClass}
-            placeholder="Порожньо — назва локації без змін"
+            placeholder={`Порожньо — ${t.name} без змін`}
             value={value.name || ''}
             onChange={(e) => set({ name: e.target.value || null })}
             maxLength={200}
@@ -89,20 +90,20 @@ export default function LocationVersionFields({ value, onChange, isBase = false 
             {value.types == null ? (
               <button type="button" onClick={() => set({ types: [] })} className="text-xs text-accent hover:opacity-80">Змінити</button>
             ) : (
-              <button type="button" onClick={() => set({ types: null })} className="text-xs text-text-dim hover:text-accent">↺ як у локації</button>
+              <button type="button" onClick={() => set({ types: null })} className="text-xs text-text-dim hover:text-accent">↺ {t.types}</button>
             )}
           </div>
           {value.types == null
-            ? <p className="text-xs text-text-dim">Типи локації без змін.</p>
-            : <TypeTagsInput value={value.types} onChange={(types) => set({ types })} />}
+            ? <p className="text-xs text-text-dim">{t.typesKeep}</p>
+            : <TypeMultiSelect value={value.types} onChange={(types) => set({ types })} knownTypes={knownTypes} />}
         </div>
       )}
 
       <SmartTextarea
         label="Опис"
-        hint="Кнопкою «Посилання» вставте посилання — воно стане клікабельним у картці локації."
+        hint={`Кнопкою «Посилання» вставте посилання — воно стане клікабельним у ${t.card}.`}
         rows={3}
-        placeholder="Опис (бачать усі, хто відкриє локацію)"
+        placeholder="Опис (бачать усі, хто відкриє запис)"
         value={value.description || ''}
         onChange={(e) => set({ description: e.target.value })}
       />
@@ -115,7 +116,7 @@ export default function LocationVersionFields({ value, onChange, isBase = false 
       />
 
       <div>
-        <p className="mb-1 text-xs text-text-dim">Зображення локації</p>
+        <p className="mb-1 text-xs text-text-dim">{t.image}</p>
         <div className="flex flex-wrap items-center gap-2">
           {value.image_url && (
             <div className="relative">
@@ -129,56 +130,8 @@ export default function LocationVersionFields({ value, onChange, isBase = false 
             <Upload size={14} /> {uploading ? 'Завантаження…' : (value.image_url ? 'Замінити' : 'Додати зображення')}
           </Button>
         </div>
-        <input ref={fileRef} type="file" accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, 'location', (url) => set({ image_url: url }), setUploading); }} />
+        <input ref={fileRef} type="file" accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, t.upload, (url) => set({ image_url: url }), setUploading); }} />
       </div>
-
-      {showOverrides && (
-        <div className="rounded-lg border border-border p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-dim">Іконка мітки в цей період</p>
-          <div className="mb-2 flex flex-wrap items-center gap-3">
-            <span className="grid h-10 w-10 place-items-center rounded border border-border bg-bg">
-              <MarkerIcon icon={value.marker_icon} size={26} />
-            </span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => markerRef.current?.click()} disabled={markerUploading}>
-              <Upload size={14} /> {markerUploading ? 'Завантаження…' : 'Своя іконка'}
-            </Button>
-            <input
-              className={`${inputClass} w-24 text-center`}
-              placeholder="😀 emoji"
-              value={emojiValue}
-              onChange={(e) => set({ marker_icon: e.target.value || null })}
-              maxLength={8}
-            />
-            {value.marker_icon && (
-              <button type="button" onClick={() => set({ marker_icon: null })} className="text-xs text-text-dim hover:text-danger">
-                Очистити
-              </button>
-            )}
-            <input
-              ref={markerRef}
-              type="file"
-              accept={ACCEPTED_IMAGE_TYPES}
-              className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, 'marker-icon', (url) => set({ marker_icon: url }), setMarkerUploading); }}
-            />
-          </div>
-          <p className="mb-2 text-xs text-text-dim">Порожньо — іконка локації без змін.</p>
-          <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-text-dim">Рівень видимості</p>
-          <div className="flex gap-1">
-            {[4, 3, 2, 1].map((lvl) => (
-              <button
-                key={lvl}
-                type="button"
-                onClick={() => set({ marker_level: value.marker_level === lvl ? null : lvl })}
-                className={`h-8 w-8 rounded border text-sm font-semibold ${value.marker_level === lvl ? 'border-gold bg-gold/20 text-gold' : 'border-border text-text-dim hover:bg-surface-hover'}`}
-              >
-                {lvl}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1 text-xs text-text-dim">Порожньо — рівень локації без змін.</p>
-        </div>
-      )}
 
       {error && <p className="text-xs text-danger">{error}</p>}
     </div>

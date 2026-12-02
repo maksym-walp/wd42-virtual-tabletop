@@ -54,19 +54,19 @@ describe('LocationVersionController.add', () => {
     await LocationVersionController.add(mockReq({ params: { id: 'loc1' }, body: OK_BODY }), res);
     expect(LocationVersionModel.add).toHaveBeenCalledWith('loc1', {
       startYear: 600, endYear: null, description: 'Ruins', gmNote: 'sunk', imageUrl: '/uploads/r.jpg',
-      name: null, markerIcon: null, markerLevel: null, types: null,
+      name: null, types: null,
     });
     expect(res.status).toHaveBeenCalledWith(201);
   });
 
-  it('carries per-version name / marker / types / end_year overrides', async () => {
+  it('carries per-version name / types / end_year overrides', async () => {
     LocationVersionModel.add.mockResolvedValue({ id: 'v2' });
     const res = mockRes();
     await LocationVersionController.add(mockReq({ params: { id: 'loc1' }, body: {
-      ...OK_BODY, end_year: 650, name: '  Руїни  ', marker_icon: '🏚', marker_level: 1, types: ['ruin', 'dungeon'],
+      ...OK_BODY, end_year: 650, name: '  Руїни  ', types: ['ruin', 'dungeon'],
     } }), res);
     expect(LocationVersionModel.add).toHaveBeenCalledWith('loc1', expect.objectContaining({
-      endYear: 650, name: 'Руїни', markerIcon: '🏚', markerLevel: 1, types: ['ruin', 'dungeon'],
+      endYear: 650, name: 'Руїни', types: ['ruin', 'dungeon'],
     }));
   });
 
@@ -77,9 +77,9 @@ describe('LocationVersionController.add', () => {
     expect(LocationVersionModel.add).not.toHaveBeenCalled();
   });
 
-  it('400 for a bad per-version marker level', async () => {
+  it('400 for a bad per-version types value', async () => {
     const res = mockRes();
-    await LocationVersionController.add(mockReq({ params: { id: 'loc1' }, body: { ...OK_BODY, marker_level: 9 } }), res);
+    await LocationVersionController.add(mockReq({ params: { id: 'loc1' }, body: { ...OK_BODY, types: 'ruin' } }), res);
     expect(res.status).toHaveBeenCalledWith(400);
   });
 
@@ -102,7 +102,7 @@ describe('LocationVersionController.update', () => {
 
 describe('LocationVersionController.remove', () => {
   it('400 when it is the location\'s last version', async () => {
-    LocationVersionModel.countByLocation.mockResolvedValue(1);
+    LocationVersionModel.countByRecord.mockResolvedValue(1);
     const res = mockRes();
     await LocationVersionController.remove(mockReq({ params: { id: 'loc1', versionId: 'v1' } }), res);
     expect(res.status).toHaveBeenCalledWith(400);
@@ -110,7 +110,7 @@ describe('LocationVersionController.remove', () => {
   });
 
   it('204 when other versions remain', async () => {
-    LocationVersionModel.countByLocation.mockResolvedValue(2);
+    LocationVersionModel.countByRecord.mockResolvedValue(2);
     LocationVersionModel.remove.mockResolvedValue(true);
     const res = mockRes();
     await LocationVersionController.remove(mockReq({ params: { id: 'loc1', versionId: 'v1' } }), res);
