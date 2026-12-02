@@ -44,10 +44,10 @@ CREATE TABLE IF NOT EXISTS character_sheet.skills (
                      'intuition','spellcasting','cleverness','perception',
                      'will','deception','artistry','persuasion'
                    )),
-    value          SMALLINT    NOT NULL DEFAULT 1 CHECK (value BETWEEN 0 AND 12),
+    value          SMALLINT    NOT NULL DEFAULT 1 CHECK (value BETWEEN 0 AND 20),
     -- Skill value at the end of character creation (point-buy is its own
     -- pool). Historical: no longer used for experience since migration 89.
-    base_value     SMALLINT    NOT NULL DEFAULT 1 CHECK (base_value BETWEEN 0 AND 12),
+    base_value     SMALLINT    NOT NULL DEFAULT 1 CHECK (base_value BETWEEN 0 AND 20),
     -- 4 circles + the "+1" action raise a skill one level. See migration 69.
     progress_marks SMALLINT    NOT NULL DEFAULT 0 CHECK (progress_marks BETWEEN 0 AND 4),
     UNIQUE (character_id, skill_key)

@@ -20,6 +20,23 @@ export const SPECIAL_OPTIONS = [
   { key: 'wdis', label: 'Подвійна перешкода' },
 ];
 
+// Мітка кубика з правил листа: `d12` або складена `3d4+4` (кубики навичок 16+,
+// ініціатива й натхнення рівнів 7–8) → { count, sides, flat }; невалідна → null.
+// Дзеркало parseDie у character-sheet/src/rules/dice.js.
+export function parseDie(label) {
+  const m = /^(\d*)d(\d+)(?:\+(\d+))?$/.exec(String(label ?? ''));
+  if (!m) return null;
+  return { count: m[1] ? Number(m[1]) : 1, sides: Number(m[2]), flat: m[3] ? Number(m[3]) : 0 };
+}
+
+// Мітка кубика → формула для dice-roller: `d12` → `1d12`, `3d4+4` → `3d4+4`.
+// null для порожньої/невалідної мітки (наприклад «—»).
+export function dieFormula(label) {
+  const die = parseDie(label);
+  if (!die) return null;
+  return `${die.count}d${die.sides}${die.flat ? `+${die.flat}` : ''}`;
+}
+
 // A trailing bare "+N"/"-N" (no 'd') is always the flat modifier — dice
 // terms never end that way (e.g. "1d6" ends in 'd6', "adv(1d10)" in ')').
 const MODIFIER_RE = /[+-]\d+$/;

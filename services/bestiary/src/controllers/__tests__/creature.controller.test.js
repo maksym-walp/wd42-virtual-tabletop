@@ -33,9 +33,9 @@ describe('CreatureController.create', () => {
     expect(res.status).toHaveBeenCalledWith(400);
   });
 
-  it('400 when an attribute is out of the 1..6 range', async () => {
+  it('400 when an attribute is out of the 1..8 range', async () => {
     const res = mockRes();
-    await CreatureController.create(mockReq({ body: { name: 'X', ...ATTRS, wisdom: 7 } }), res);
+    await CreatureController.create(mockReq({ body: { name: 'X', ...ATTRS, wisdom: 9 } }), res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(CreatureModel.create).not.toHaveBeenCalled();
   });

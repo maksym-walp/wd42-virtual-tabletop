@@ -9,6 +9,7 @@ import { makeTimeline } from '../utils/chronologyEras';
 import { totalDaysSinceEpoch } from '../utils/chronologyMath';
 import { ATTRIBUTE_LABELS, GENDER_OPTIONS } from '../constants/compendium';
 import { STAT_BLOCK_KINDS } from '../constants/statBlocks';
+import { dieFormula } from '../constants/dice';
 import { recordView, removeView } from '../utils/recentlyViewed';
 import { ageOnCalendarDate } from '../utils/chronologyMath';
 import Button from '../components/ui/Button';
@@ -296,7 +297,7 @@ export default function StatBlockView({ kind: kindKey }) {
                 {(entry.skills || []).map((skill) => (
                   <div key={skill.key} className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-text-dim">{skill.label}</span>
-                    <RollButton formula={`1${skill.dice}`} title={`Кинути ${skill.dice}`}>{skill.dice}</RollButton>
+                    <RollButton formula={dieFormula(skill.dice)} title={`Кинути ${skill.dice}`}>{skill.dice}</RollButton>
                   </div>
                 ))}
               </div>

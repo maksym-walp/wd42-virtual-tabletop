@@ -245,12 +245,12 @@ export default function StatBlockForm({ kind: kindKey }) {
           />
         </FormSection>
 
-        <FormSection title="Атрибути (1-6)" className="order-2 lg:order-none">
+        <FormSection title="Атрибути (1-8)" className="order-2 lg:order-none">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
             {ATTRIBUTE_KEYS.map((key) => (
               <Field key={key} label={ATTRIBUTE_LABELS[key]}>
                 <input
-                  type="number" min={1} max={6} className={inputClass}
+                  type="number" min={1} max={8} className={inputClass}
                   value={form[key]} onChange={setAttr(key)} required
                 />
               </Field>

@@ -22,7 +22,9 @@ import {
   ARCHETYPES, CHARACTERISTICS,
   DAMAGE_DICE, PHYSIQUE_HEALTH, ARCHETYPE_COLORS as ARCHETYPE_COLORS_LIGHT, ARCHETYPE_COLORS_DARK,
   valueToLevel, skillsToCharLevel, SKILL_PROGRESS_MARKS, raceSkillAdjustments, BASE_SKILL_MAX,
+  AGILITY_INITIATIVE, WISDOM_HEROIC, CHARISMA_INSPIRATION,
 } from '../constants/characterSheet';
+import { dieFormula, withModifier } from '../constants/dice';
 import { useTheme } from '../context/ThemeContext';
 import DevelopmentTree from '../components/DevelopmentTree';
 import GmSkillEditor from '../components/GmSkillEditor';
@@ -444,34 +446,43 @@ export default function CharacterSheet({ publicView = false }) {
   // → max_bonus) — звідти ж, звідки й расовий бонус до значення.
   const race = races.find((r) => r.id === c.race_id) ?? null;
   const { maxBonus: raceMaxBonus } = raceSkillAdjustments(race);
-  const maxFor = (skillKey) => Math.max(1, BASE_SKILL_MAX + (raceMaxBonus[skillKey] || 0));
+  // Стеля гравця — не вище BASE_SKILL_MAX (13–20 призначає лише майстер, а сервер
+  // однаково обрізає до 12), тож расовий max_bonus може її лише знизити.
+  const maxFor = (skillKey) => Math.max(1, Math.min(BASE_SKILL_MAX, BASE_SKILL_MAX + (raceMaxBonus[skillKey] || 0)));
 
-  // Free circle bump (critical success/failure, narrative growth): moves
-  // one progress mark, costs nothing.
-  const shiftSkillMark = (skillKey, delta) => {
+  // One step of progress: marks one circle; with every circle already marked it
+  // raises the skill by 1 and wipes the circles. Returns false at the skill cap.
+  const advanceSkill = (skillKey) => {
     const s = skillMap[skillKey];
-    if (!s) return;
-    const current = s.progress_marks || 0;
-    const next = Math.max(0, Math.min(SKILL_PROGRESS_MARKS, current + delta));
-    if (next === current) return;
-    patchSkill(skillKey, { progress_marks: next });
-  };
-  // Spends the character's game inspiration on one progress mark — or, with
-  // every circle already marked, raises the skill itself by one.
-  const improveWithInspiration = (skillKey) => {
-    const s = skillMap[skillKey];
-    if (!s || c.inspiration_used) return;
+    if (!s) return false;
     const marks = s.progress_marks || 0;
     if (marks < SKILL_PROGRESS_MARKS) patchSkill(skillKey, { progress_marks: marks + 1 });
     else if (s.value < maxFor(skillKey)) patchSkill(skillKey, { value: s.value + 1, progress_marks: 0 });
-    else return;
-    patchCharacter({ inspiration_used: true });
+    else return false;
+    return true;
+  };
+  // Critical failure takes one circle back.
+  const retreatSkill = (skillKey) => {
+    const s = skillMap[skillKey];
+    const marks = s?.progress_marks || 0;
+    if (marks > 0) patchSkill(skillKey, { progress_marks: marks - 1 });
+  };
+  // Narrative growth raises the skill itself by 1 and wipes all circles.
+  const growSkillNarratively = (skillKey) => {
+    const s = skillMap[skillKey];
+    if (!s || s.value >= maxFor(skillKey)) return;
+    patchSkill(skillKey, { value: s.value + 1, progress_marks: 0 });
+  };
+  // Spends the character's game inspiration on one step of progress.
+  const improveWithInspiration = (skillKey) => {
+    if (c.inspiration_used) return;
+    if (advanceSkill(skillKey)) patchCharacter({ inspiration_used: true });
   };
   // Single dispatcher behind each skill's edit menu.
   const handleSkillAction = (skillKey, action) => {
-    if (action === 'crit_success') return shiftSkillMark(skillKey, 1);
-    if (action === 'crit_failure') return shiftSkillMark(skillKey, -1);
-    if (action === 'narrative')    return shiftSkillMark(skillKey, 1);
+    if (action === 'crit_success') return advanceSkill(skillKey);
+    if (action === 'crit_failure') return retreatSkill(skillKey);
+    if (action === 'narrative')    return growSkillNarratively(skillKey);
     if (action === 'inspiration')  return improveWithInspiration(skillKey);
   };
 
@@ -504,9 +515,6 @@ export default function CharacterSheet({ publicView = false }) {
   const baseKnownSpells = mysticismVal * (archetype.magicMult / 2);
   const maxKnownSpells = baseKnownSpells + (c.spell_bonus ?? 0);
 
-  const INITIATIVE_DIE  = { 1:'d4',2:'d6',3:'d8',4:'d10',5:'d12',6:'d20' };
-  const HEROIC_COUNT    = { 1:0,2:1,3:2,4:3,5:4,6:5 };
-  const INSPIRATION_DIE = { 1:'—',2:'d4',3:'d6',4:'d8',5:'d10',6:'d12' };
 
   // Пасивний захист = захист ОДЯГНЕНОГО обладунку (лише один може бути
   // is_equipped) + ручний модифікатор. Раніше тут сумувався захист усього
@@ -529,9 +537,9 @@ export default function CharacterSheet({ publicView = false }) {
   const totalDefense = Math.ceil((equippedDefense + (c.magic_defense_bonus ?? 0) + specialDefenseTotal) * defenseFactor);
   // Максимум вдачі = власне поле персонажа + сума luck_max_bonus відкритих вузлів.
   const luckMaxEffective = (c.luck_max ?? 0) + (effects?.luck_max_node_bonus ?? 0);
-  const heroicTotal    = HEROIC_COUNT[charLevels.wisdom];
+  const heroicTotal    = WISDOM_HEROIC[charLevels.wisdom];
   const heroicLeft     = heroicTotal - c.heroic_actions_used;
-  const gameInspirationDie = INSPIRATION_DIE[charLevels.charisma];
+  const gameInspirationDie = CHARISMA_INSPIRATION[charLevels.charisma];
 
   // Вдача пройдисвіта більше не окрема вкладка — трекер живе на вкладці
   // «Характеристики» (замість магічної енергії, яку прибрано звідти для всіх
@@ -673,7 +681,7 @@ export default function CharacterSheet({ publicView = false }) {
             maxFor={maxFor}
             onAction={handleSkillAction}
             onEditAll={() => setEditingAllSkills(true)}
-            initiativeDie={INITIATIVE_DIE[charLevels.agility]}
+            initiativeDie={AGILITY_INITIATIVE[charLevels.agility]}
             initiativeModifier={effects?.initiative_modifier ?? 0}
             effects={effects}
             conditionLabels={conditionLabels}
@@ -691,7 +699,7 @@ export default function CharacterSheet({ publicView = false }) {
                         <span className={c.inspiration_used ? 'text-text-dim line-through' : ''}>—</span>
                       ) : (
                         <RollButton
-                          formula={`1${gameInspirationDie}`}
+                          formula={dieFormula(gameInspirationDie)}
                           disabled={c.inspiration_used}
                           title={`Кинути ${gameInspirationDie} (ігрове натхнення)`}
                           icon={false}
@@ -703,7 +711,7 @@ export default function CharacterSheet({ publicView = false }) {
                       {c.narrative_inspiration_die && <span className="text-text-dim">/</span>}
                       {c.narrative_inspiration_die && (
                         <RollButton
-                          formula={`1${c.narrative_inspiration_die}`}
+                          formula={dieFormula(c.narrative_inspiration_die)}
                           title={`Кинути ${c.narrative_inspiration_die} (наративне натхнення)`}
                           icon={false}
                           className="p-0 text-base font-bold"
@@ -1197,7 +1205,7 @@ function SkillsTab({
     if (char.key === 'agility' && initiativeDie && initiativeDie !== '—') {
       return (
         <RollButton
-          formula={`1${initiativeDie}${initiativeModifier ? initiativeModifier : ''}`}
+          formula={withModifier(dieFormula(initiativeDie), initiativeModifier)}
           title={`Кинути ${initiativeDie} (ініціатива)${initiativeModifier ? ` ${initiativeModifier} від Втоми` : ''}`}
           icon={false}
           className="p-0 text-sm font-bold text-gold"
@@ -1298,7 +1306,7 @@ function SkillsTab({
 function LevelSquares({ level }) {
   return (
     <div className="mt-1 flex gap-[3px]">
-      {Array.from({ length: 6 }).map((_, i) => (
+      {Array.from({ length: level > 6 ? 8 : 6 }).map((_, i) => (
         <div key={i} className={`h-2.5 w-2.5 rounded-sm border-[1.5px] border-gold/30 ${i < level ? 'bg-gold' : 'bg-transparent'}`} />
       ))}
     </div>
@@ -1327,8 +1335,12 @@ function SkillRow({ skillKey, rollProfiles, label, value, max = BASE_SKILL_MAX, 
   // Публічний лист і старі відповіді без roll_profiles — лише кубик навички.
   const profile = rollProfiles?.[skillKey] ?? fallbackProfile(value);
   const die = profile.die ?? '—';
-  const isPlayerEditable = is_owner && !is_gm;
+  // Навичка від 12: позначки прогресу й покращення не діють (рівні 13–20 дає
+  // лише майстер), крити їх не відбирають і не додають.
+  const isPlayerEditable = (is_owner || is_gm) && value < BASE_SKILL_MAX;
   const [menuOpen, setMenuOpen] = useState(false);
+  // Усі кола заповнені — крит і натхнення підвищують саму навичку (до стелі).
+  const canAdvance = progress < SKILL_PROGRESS_MARKS || value < max;
   // Коротко — чому кидок не звичайний: «перевага: Шосте чуття»,
   // «перешкода: Втома 2». Нівельовані фактори режим не змінюють, тож чипа
   // не буде: повний перелік джерел видно в самому вікні кидка.
@@ -1349,10 +1361,10 @@ function SkillRow({ skillKey, rollProfiles, label, value, max = BASE_SKILL_MAX, 
     const d20 = result?.groups?.find(g => g.sides === 20);
     const nat = d20?.type === 'dice' ? d20.rolls?.[0] : d20?.dice?.[0]?.kept;
     if (nat !== 1 && nat !== 20) return;
-    if (nat === 20 && progress >= SKILL_PROGRESS_MARKS) return;
+    if (nat === 20 && !canAdvance) return;
     if (nat === 1 && progress <= 0) return;
-    const verb = nat === 20 ? 'позначити' : 'стерти';
-    if (window.confirm(`Природна ${nat} на кидку навички «${label}» — ${verb} одне коло?`)) {
+    const verb = nat === 20 ? (progress >= SKILL_PROGRESS_MARKS ? 'підвищити навичку на 1' : 'позначити одне коло') : 'стерти одне коло';
+    if (window.confirm(`Природна ${nat} на кидку навички «${label}» — ${verb}?`)) {
       onAction(nat === 20 ? 'crit_success' : 'crit_failure');
     }
   };
@@ -1409,6 +1421,7 @@ function SkillRow({ skillKey, rollProfiles, label, value, max = BASE_SKILL_MAX, 
           )}
         </div>
       )}
+      {value < BASE_SKILL_MAX && (
       <div className="flex items-center gap-1">
         {Array.from({ length: SKILL_PROGRESS_MARKS }).map((_, i) => (
           <span key={i} className="flex h-5 w-5 items-center justify-center">
@@ -1416,20 +1429,26 @@ function SkillRow({ skillKey, rollProfiles, label, value, max = BASE_SKILL_MAX, 
           </span>
         ))}
       </div>
+      )}
 
       {isPlayerEditable && menuOpen && (
         <Sheet open onClose={() => setMenuOpen(false)} title={label}>
           <div className="flex flex-col gap-2">
             {SKILL_ACTIONS.map(a => {
               const disabled =
-                (a.key === 'crit_success' && progress >= SKILL_PROGRESS_MARKS) ||
+                (a.key === 'crit_success' && !canAdvance) ||
                 (a.key === 'crit_failure' && progress <= 0) ||
-                (a.key === 'narrative' && progress >= SKILL_PROGRESS_MARKS) ||
-                (a.key === 'inspiration' && (!canUseInspiration || (progress >= SKILL_PROGRESS_MARKS && value >= max)));
+                (a.key === 'narrative' && value >= max) ||
+                (a.key === 'inspiration' && (!canUseInspiration || !canAdvance));
+              const full = progress >= SKILL_PROGRESS_MARKS;
               const hint = a.key === 'inspiration'
-                ? (progress >= SKILL_PROGRESS_MARKS ? 'усі кола заповнені — підвищує навичку на 1' : 'позначає одне коло')
+                ? (full ? 'усі кола заповнені — підвищує навичку на 1' : 'позначає одне коло')
                   + (canUseInspiration ? '' : ' · натхнення вже використано')
-                : a.hint;
+                : a.key === 'crit_success'
+                  ? (full ? 'усі кола заповнені — підвищує навичку на 1' : 'позначає одне коло')
+                  : a.key === 'narrative'
+                    ? 'підвищує навичку на 1, кола стираються'
+                    : a.hint;
               return (
                 <button
                   key={a.key}

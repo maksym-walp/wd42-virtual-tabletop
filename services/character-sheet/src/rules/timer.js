@@ -1,4 +1,4 @@
-const { rollDie } = require('./dice');
+const { rollDieLabel } = require('./dice');
 const { computeEffects, normalizeConditions, levelOf, setLevel, MAX_DATA_LEVEL } = require('./conditions');
 
 // Таймер діяльності: години від останнього повноцінного відпочинку.
@@ -42,7 +42,7 @@ function advanceTimer({ character, skills }, hours, rng = Math.random) {
     }
 
     const die = effects.skill_dice.endurance;
-    const roll = die ? rollDie(Number(die.slice(1)), rng) : 0;
+    const roll = die ? rollDieLabel(die, rng) : 0;
     const difficulty = Math.max(1, passed) * (F + 1);
     const success = roll >= difficulty;
     if (success) {

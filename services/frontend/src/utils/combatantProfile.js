@@ -47,10 +47,12 @@ export async function combatantProfile(combatant, sheet, target) {
   }
   if (combatant?.compendium_entry_id) {
     const found = await loadStatBlock(combatant.compendium_entry_id);
-    // Ініціатива НІПа — кубик за його Спритністю, як і в персонажа; сам
-    // кубик ініціативи кидається без d20 (4.1).
-    const key = target === 'initiative' ? 'evasion' : target;
-    const die = statBlockDie(found?.entry, key);
+    // Ініціатива НІПа — кубик за його Спритністю, як і в персонажа (до 6-го
+    // рівня збігається з кубиком Ухилення, на 7–8 — складений кубик
+    // ініціативи); сам кубик ініціативи кидається без d20 (4.1).
+    const die = target === 'initiative'
+      ? (found?.entry?.initiative_die ?? statBlockDie(found?.entry, 'evasion'))
+      : statBlockDie(found?.entry, target);
     if (die) {
       return plainProfile(die, {
         d20: target !== 'initiative',

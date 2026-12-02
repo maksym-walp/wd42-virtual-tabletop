@@ -1,7 +1,9 @@
 const pool = require('../config/db');
+const { SKILL_MAX } = require('../rules/stats');
 
-// value 0..12; progress circles 0..4 (4 + the "+1" action raise a level).
-const clampValue = (v) => Math.max(0, Math.min(12, v));
+// value 0..20 (13..20 — лише рукою майстра, див. skill.controller.js: гравцеві
+// стеля 12); progress circles 0..4 (4 + the "+1" action raise a level).
+const clampValue = (v) => Math.max(0, Math.min(SKILL_MAX, v));
 const clampMarks = (m) => Math.max(0, Math.min(4, m));
 
 const SkillModel = {

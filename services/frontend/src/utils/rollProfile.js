@@ -1,4 +1,4 @@
-import { KEYWORD, withModifier } from '../constants/dice';
+import { KEYWORD, withModifier, parseDie } from '../constants/dice';
 import { modifierDie } from '../constants/characterSheet';
 
 // Побудова формули для dice-roller з готового профілю кидка, який прислав
@@ -48,10 +48,13 @@ export function mergeRollModes(modes) {
 // кубик-модифікатор (ухилення в бою, таймер, Імунітет).
 export function buildRollFormula({ die, mode = 'normal', bonus = 0, withD20 = true }) {
   const parts = [];
+  const parsed = parseDie(die);
   if (withD20) parts.push(wrap(mode, '1d20'));
-  if (die) parts.push(wrap(mode, `1${die}`));
+  // Складений кубик (3d4+4): режим обгортає кожен кубик групи, а плоска
+  // частина додається до бонусу один раз.
+  if (parsed) parts.push(wrap(mode, `${parsed.count}d${parsed.sides}`));
   if (!parts.length) return null;
-  return withModifier(parts.join('+'), bonus) || null;
+  return withModifier(parts.join('+'), bonus + (parsed?.flat ?? 0)) || null;
 }
 
 // Профіль із урахуванням увімкнених гравцем ситуативних модифікаторів.
@@ -76,12 +79,13 @@ export function applySituational(profile, chosen = []) {
 }
 
 // Сходинка кубиків-модифікаторів — та сама, що в character-sheet/rules/stats.js.
-const LADDER = [null, 'd4', 'd6', 'd8', 'd10', 'd12'];
+const LADDER = [null, 'd4', 'd6', 'd8', 'd10', 'd12', '3d4+4', '3d6+4'];
 
 export function shiftRank(die, { mode, value }) {
   const step = mode === 'rank_up' ? value : -value;
+  if (die == null) return step > 0 ? LADDER[1] : null;
   const idx = LADDER.indexOf(die);
-  if (idx < 0) return step > 0 ? LADDER[1] : null;
+  if (idx < 0) return die; // кубик поза сходинкою (d20, 2d8+4) не зсувається
   return LADDER[Math.max(0, Math.min(LADDER.length - 1, idx + step))];
 }
 

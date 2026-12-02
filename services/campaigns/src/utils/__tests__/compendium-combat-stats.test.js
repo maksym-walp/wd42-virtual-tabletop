@@ -1,5 +1,19 @@
 const { deriveCombatStats, ATTRIBUTE_DIE_SIZE, HEALTH_DIE_SIZE, HEALTH_DICE_COUNT_BY_BODY } = require('../compendium-combat-stats');
 
+describe('рівні характеристик 7–8', () => {
+  it('Спритність 7: захист за 3d4+4 (11.5), ініціатива за 2d8+4 (13)', () => {
+    expect(deriveCombatStats({ body: 7, dexterity: 7, health_die: 'd8' })).toMatchObject({
+      maxHealth: 108, activeDefense: 22, initiative: 13, // 24 * 4.5
+    });
+  });
+
+  it('Спритність 8: захист за 3d6+4 (14.5), ініціатива за 2d10+5 (16)', () => {
+    expect(deriveCombatStats({ body: 8, dexterity: 8, health_die: 'd8' })).toMatchObject({
+      maxHealth: 144, activeDefense: 25, initiative: 16, // 32 * 4.5
+    });
+  });
+});
+
 describe('deriveCombatStats', () => {
   it('computes maxHealth from health_die x body-derived dice count', () => {
     // body=3 -> 15 dice (HEALTH_DICE_COUNT_BY_BODY), health_die=d8 -> avg 4.5
@@ -66,7 +80,7 @@ describe('deriveCombatStats', () => {
     expect(HEALTH_DIE_SIZE).toEqual({ d4: 4, d6: 6, d8: 8, d10: 10, d12: 12, d20: 20 });
   });
 
-  it('HEALTH_DICE_COUNT_BY_BODY matches compendium entry.dto.js exactly', () => {
-    expect(HEALTH_DICE_COUNT_BY_BODY).toEqual({ 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21 });
+  it('HEALTH_DICE_COUNT_BY_BODY matches npcs/bestiary stat-block.dto.js exactly', () => {
+    expect(HEALTH_DICE_COUNT_BY_BODY).toEqual({ 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21, 7: 24, 8: 32 });
   });
 });

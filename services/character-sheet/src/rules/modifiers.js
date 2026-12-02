@@ -7,7 +7,7 @@
 // перевага чи перешкода. Це та сама домовленість, що й для `effects`.
 
 const {
-  SKILL_KEYS, skillDieSides, lowerRank, raiseRank, skillValues, initiativeDieSides,
+  SKILL_KEYS, skillDie, lowerRank, raiseRank, skillValues, initiativeDie,
 } = require('./stats');
 
 const COMBAT_TARGETS = [
@@ -47,16 +47,12 @@ function mergeRollModes(modes) {
   return 'normal';
 }
 
-const dieLabel = (sides) => (sides ? `d${sides}` : null);
-
 // Кубик-модифікатор навички з уже застосованими станами: Травма 4 вимикає
 // навичку, Травма 2 знижує ранг (обидва вже пораховані в effects.skill_dice).
 function skillDieFromEffects(key, effects, values) {
   if (effects?.skill_dice && key in effects.skill_dice) return effects.skill_dice[key];
-  return dieLabel(skillDieSides(values[key] ?? 1));
+  return skillDie(values[key] ?? 1);
 }
-
-const sidesOf = (die) => (die ? Number(String(die).slice(1)) : null);
 
 // Один профіль: базовий кубик + усі модифікатори, що на нього вішаються.
 function buildProfile({ die, baseModes, baseSources, mods, d20 }) {
@@ -93,9 +89,7 @@ function buildProfile({ die, baseModes, baseSources, mods, d20 }) {
 
   let finalDie = die;
   if (rank && finalDie !== null) {
-    const sides = sidesOf(finalDie);
-    const shifted = rank > 0 ? raiseRank(sides, rank) : lowerRank(sides, -rank);
-    finalDie = dieLabel(shifted);
+    finalDie = rank > 0 ? raiseRank(finalDie, rank) : lowerRank(finalDie, -rank);
   }
 
   return { die: finalDie, mode: mergeRollModes(modes), bonus, d20, sources, situational };
@@ -135,7 +129,7 @@ function rollProfiles(modifiers, effects, skills) {
   }
 
   profiles.initiative = buildProfile({
-    die: dieLabel(initiativeDieSides(skills)),
+    die: initiativeDie(skills),
     baseModes: [],
     baseSources: effects?.initiative_modifier ? [`Втома: ${effects.initiative_modifier}`] : [],
     mods: byTarget.initiative ?? [],

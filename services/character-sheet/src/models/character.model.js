@@ -32,8 +32,8 @@ async function applyPeople(client, characterId, peopleId, bonus) {
     if (!delta) continue;
     await client.query(
       `UPDATE character_sheet.skills
-       SET value      = GREATEST(1, LEAST(12, value + $3)),
-           base_value = GREATEST(1, LEAST(12, base_value + $3))
+       SET value      = GREATEST(1, CASE WHEN value > 12 THEN LEAST(20, value + $3) ELSE LEAST(12, value + $3) END),
+           base_value = GREATEST(1, CASE WHEN base_value > 12 THEN LEAST(20, base_value + $3) ELSE LEAST(12, base_value + $3) END)
        WHERE character_id = $1 AND skill_key = $2`,
       [characterId, key, delta]
     );

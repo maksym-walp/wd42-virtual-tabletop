@@ -28,8 +28,8 @@ function validateAttributes(body) {
   const attributes = {};
   for (const key of ATTRIBUTE_KEYS) {
     const value = body[key];
-    if (!Number.isInteger(value) || value < 1 || value > 6) {
-      return { error: `${key} має бути цілим числом від 1 до 6` };
+    if (!Number.isInteger(value) || value < 1 || value > 8) {
+      return { error: `${key} має бути цілим числом від 1 до 8` };
     }
     attributes[key] = value;
   }

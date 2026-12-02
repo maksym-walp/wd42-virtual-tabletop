@@ -10,7 +10,7 @@ import DevelopmentTree from '../components/DevelopmentTree';
 import { CATALOG_TYPES } from '../constants/artifacts';
 import {
   ARCHETYPES, CHARACTERISTICS, ARCHETYPE_COLORS as ARCHETYPE_COLORS_LIGHT, ARCHETYPE_COLORS_DARK,
-  PHYSIQUE_HEALTH, skillsToCharLevel, rollHealthDice, CURRENCIES, raceSkillAdjustments, BASE_SKILL_MAX,
+  PHYSIQUE_HEALTH, AGILITY_INITIATIVE, CHARISMA_INSPIRATION, ARTIFACT_SLOTS, WISDOM_HEROIC, skillsToCharLevel, rollHealthDice, CURRENCIES, raceSkillAdjustments, BASE_SKILL_MAX,
 } from '../constants/characterSheet';
 import { useTheme } from '../context/ThemeContext';
 import Card from '../components/ui/Card';
@@ -34,10 +34,11 @@ function peopleBonusFor(people) {
   for (const { skill, value } of people?.skill_bonuses ?? []) bonus[skill] = (bonus[skill] || 0) + value;
   return bonus;
 }
-// Стеля кожної навички: 12 + расовий max_bonus (щонайменше 1).
+// Стеля кожної навички: 12 (вище — лише майстер), расовий max_bonus може її
+// лише знизити (щонайменше 1).
 function skillCapsFor(race) {
   const { maxBonus } = raceSkillAdjustments(race);
-  return Object.fromEntries(ALL_SKILL_KEYS.map((k) => [k, Math.max(1, BASE_SKILL_MAX + (maxBonus[k] || 0))]));
+  return Object.fromEntries(ALL_SKILL_KEYS.map((k) => [k, Math.max(1, Math.min(BASE_SKILL_MAX, BASE_SKILL_MAX + (maxBonus[k] || 0)))]));
 }
 // Стартове (і мінімальне) значення кожної навички: 1 + расовий бонус + бонус підвиду,
 // але не нижче 1 і не вище стелі навички (штраф не опускає навичку під одиницю).
@@ -127,6 +128,7 @@ export default function CharacterNew() {
 
   // Step 3 — vitals
   const [healthDice, setHealthDice] = useState([]);
+  const [healthRerolled, setHealthRerolled] = useState(false);
 
   // Step 4 — money & equipment
   const [money, setMoney] = useState(INITIAL_MONEY);
@@ -173,6 +175,7 @@ export default function CharacterNew() {
       );
       // physique may have changed — any dice rolled for a previous physique level are stale
       setHealthDice([]);
+      setHealthRerolled(false);
       setStep(3);
     } catch (err) {
       setError(err.response?.data?.message || 'Помилка при збереженні навичок');
@@ -261,7 +264,7 @@ export default function CharacterNew() {
           <Step2Skills
             skills={skills} setSkills={setSkills} remaining={skillRemaining}
             budget={skillBudget} setBudget={setSkillBudget} race={race}
-            floors={skillFloors} people={people}
+            floors={skillFloors} people={people} archetype={archetype}
           />
         )}
         {step === 3 && (
@@ -270,6 +273,8 @@ export default function CharacterNew() {
             skills={skills}
             healthDice={healthDice}
             setHealthDice={setHealthDice}
+            rerolled={healthRerolled}
+            setRerolled={setHealthRerolled}
           />
         )}
         {step === 4 && (
@@ -496,7 +501,7 @@ function ChoicePlaceholder({ letter, color }) {
   );
 }
 
-function Step2Skills({ skills, setSkills, remaining, budget, setBudget, race, floors, people }) {
+function Step2Skills({ skills, setSkills, remaining, budget, setBudget, race, floors, people, archetype }) {
   const floorFor = (key) => floors[key] ?? 1;
   const caps = skillCapsFor(race);
   const capFor = (key) => caps[key] ?? BASE_SKILL_MAX;
@@ -509,6 +514,44 @@ function Step2Skills({ skills, setSkills, remaining, budget, setBudget, race, fl
       return { ...prev, [key]: next };
     });
   };
+
+  // +1 до кожної навички характеристики одним натиском (потрібно 4 вільних очки
+  // і щоб жодна з чотирьох не впиралась у стелю).
+  const canBumpAll = (char) =>
+    remaining >= char.skills.length && char.skills.every((sk) => skills[sk.key] < capFor(sk.key));
+  const bumpAll = (char) => {
+    if (!canBumpAll(char)) return;
+    setSkills((prev) => ({ ...prev, ...Object.fromEntries(char.skills.map((sk) => [sk.key, prev[sk.key] + 1])) }));
+  };
+
+  // Випадковий розподіл: скидає все до стартових значень і розкидає весь пул
+  // по навичках, що ще не досягли стелі.
+  const randomize = () => {
+    const next = { ...floors };
+    let left = budget;
+    let open = ALL_SKILL_KEYS.filter((k) => next[k] < capFor(k));
+    while (left > 0 && open.length > 0) {
+      const k = open[Math.floor(Math.random() * open.length)];
+      next[k] += 1;
+      left -= 1;
+      if (next[k] >= capFor(k)) open = open.filter((x) => x !== k);
+    }
+    setSkills(next);
+  };
+
+  // Пасивні характеристики за поточного розподілу.
+  const levelOf = (char) => skillsToCharLevel(char.skills.map((sk) => skills[sk.key] ?? 1));
+  const lvl = (key) => levelOf(CHARACTERISTICS.find((c) => c.key === key));
+  const magicMult = ARCHETYPES[archetype]?.magicMult ?? 1;
+  const passives = [
+    { label: 'Ранг кубика ініціативи', value: AGILITY_INITIATIVE[lvl('agility')] },
+    { label: 'Ранг кубика натхнення', value: CHARISMA_INSPIRATION[lvl('charisma')] },
+    { label: 'Кількість кубиків здоров\'я', value: PHYSIQUE_HEALTH[lvl('physique')] },
+    { label: 'Артефактів з налаштуванням', value: ARTIFACT_SLOTS[lvl('intellect')] },
+    { label: 'Героїчних дій', value: WISDOM_HEROIC[lvl('wisdom')] },
+    { label: 'Магічної енергії', value: (skills.magic_sense ?? 1) * magicMult },
+    { label: 'Відомих заклинань', value: (skills.mysticism ?? 1) * (magicMult / 2) },
+  ];
 
   const skillLabels = Object.fromEntries(CHARACTERISTICS.flatMap((c) => c.skills.map((s) => [s.key, s.label])));
   const raceBonuses = (race?.characteristic_bonuses ?? []).flatMap((cb) => {
@@ -525,8 +568,26 @@ function Step2Skills({ skills, setSkills, remaining, budget, setBudget, race, fl
     <Card>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-lg text-accent">2. Розподіл навичок</h2>
-        <div className={`font-semibold ${remaining < 0 ? 'text-danger' : remaining === 0 ? 'text-sage' : 'text-gold'}`}>
-          Залишилось: <strong>{remaining}</strong> / {budget}
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            className="min-h-9 rounded border border-border px-3 py-1 text-sm text-accent hover:bg-surface-hover"
+            onClick={randomize}
+            title="Скинути розподіл і розкидати весь пул випадково"
+          >
+            Випадково
+          </button>
+          <button
+            type="button"
+            className="min-h-9 rounded border border-border px-3 py-1 text-sm text-text-muted hover:bg-surface-hover"
+            onClick={() => setSkills(floors)}
+            title="Повернути всі навички до стартових значень"
+          >
+            Скинути
+          </button>
+          <div className={`font-semibold ${remaining < 0 ? 'text-danger' : remaining === 0 ? 'text-sage' : 'text-gold'}`}>
+            Залишилось: <strong>{remaining}</strong> / {budget}
+          </div>
         </div>
       </div>
       <p className="mb-2 text-sm text-text-dim">
@@ -553,7 +614,18 @@ function Step2Skills({ skills, setSkills, remaining, budget, setBudget, race, fl
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {CHARACTERISTICS.map((char) => (
           <div key={char.key} className="rounded-lg bg-bg p-3">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-accent">{char.label}</h3>
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-accent">{char.label}</h3>
+              <button
+                type="button"
+                className="rounded border border-border px-2 py-0.5 text-xs font-semibold text-accent hover:bg-surface-hover disabled:opacity-40"
+                onClick={() => bumpAll(char)}
+                disabled={!canBumpAll(char)}
+                title={`+1 до кожної навички «${char.label}»`}
+              >
+                +{char.skills.length}
+              </button>
+            </div>
             {char.skills.map((skill) => (
               <div key={skill.key} className="mb-2 flex items-center justify-between last:mb-0">
                 <span className="text-sm text-text-muted">{skill.label}</span>
@@ -576,12 +648,21 @@ function Step2Skills({ skills, setSkills, remaining, budget, setBudget, race, fl
             ))}
           </div>
         ))}
+        <div className="rounded-lg border border-border/60 bg-surface p-3">
+          <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-gold">Пасивні характеристики</h3>
+          {passives.map((p) => (
+            <div key={p.label} className="mb-2 flex items-center justify-between gap-2 last:mb-0">
+              <span className="text-sm text-text-muted">{p.label}</span>
+              <span className="font-semibold text-text">{p.value}</span>
+            </div>
+          ))}
+        </div>
       </div>
     </Card>
   );
 }
 
-function Step3Vitals({ archetype, skills, healthDice, setHealthDice }) {
+function Step3Vitals({ archetype, skills, healthDice, setHealthDice, rerolled, setRerolled }) {
   const a = ARCHETYPES[archetype];
   const physiqueLevel = skillsToCharLevel([
     skills.strength, skills.immunity, skills.magic_sense, skills.endurance,
@@ -592,6 +673,13 @@ function Step3Vitals({ archetype, skills, healthDice, setHealthDice }) {
   const currentHp = healthDice.reduce((s, v) => s + v, 0);
 
   const roll = () => setHealthDice(rollHealthDice(dieSize, maxDiceCount, healthDice));
+  // Одне перекидання: лише кубики на непарних місцях (1-й, 3-й, 5-й…), новий
+  // результат діє завжди — навіть гірший за попередній.
+  const reroll = () => {
+    const next = healthDice.map((v, i) => (i % 2 === 0 ? Math.ceil(Math.random() * dieSize) : v));
+    setHealthDice(next.sort((x, y) => x - y));
+    setRerolled(true);
+  };
 
   return (
     <Card>
@@ -623,7 +711,20 @@ function Step3Vitals({ archetype, skills, healthDice, setHealthDice }) {
               Кинути {maxDiceCount}{a.healthDie}
             </button>
           ) : (
-            <p className="text-center text-2xl font-bold text-gold">{currentHp} ПЗ</p>
+            <>
+              <p className="text-center text-2xl font-bold text-gold">{currentHp} ПЗ</p>
+              <button
+                type="button"
+                className="mt-3 min-h-11 w-full rounded border border-border px-3 py-1.5 text-sm text-accent disabled:opacity-40"
+                onClick={reroll}
+                disabled={rerolled}
+              >
+                {rerolled ? 'Перекидання використано' : 'Перекинути 1 раз'}
+              </button>
+              <p className="mt-2 text-xs text-text-dim">
+                Перекидаються кубики на непарних місцях (1-й, 3-й, 5-й…). Діє лише другий результат, навіть якщо він гірший.
+              </p>
+            </>
           )}
         </div>
 
@@ -647,6 +748,24 @@ function Step4Equipment({ characterId, money, setMoney, equipment, setEquipment,
     !knownIds.has(item.id) &&
     item.name?.toLowerCase().includes(search.toLowerCase())
   );
+
+  // Кинути все випадково: випадково обираємо, які валюти й які номінали кидати
+  // (мінімум один номінал у кожній обраній валюті), решта лишається нулем.
+  const rollAllRandomly = () => {
+    const d100 = () => Math.ceil(Math.random() * 100);
+    const chosen = currencies.filter(() => Math.random() < 0.5);
+    if (chosen.length === 0 && currencies.length > 0) chosen.push(currencies[Math.floor(Math.random() * currencies.length)]);
+    const next = {};
+    for (const c of currencies) {
+      next[c.high.key] = 0;
+      next[c.low.key] = 0;
+      if (!chosen.includes(c)) continue;
+      const denoms = [c.high, c.low].filter(() => Math.random() < 0.5);
+      if (denoms.length === 0) denoms.push(Math.random() < 0.5 ? c.high : c.low);
+      for (const d of denoms) next[d.key] = d100();
+    }
+    setMoney(next);
+  };
 
   const handleAddItem = async (equipmentId) => {
     const item = await characterApi.addEquipment(characterId, equipmentId);
@@ -692,6 +811,16 @@ function Step4Equipment({ characterId, money, setMoney, equipment, setEquipment,
               </div>
             </div>
           ))}
+          <div className="flex flex-col items-center justify-center gap-2 rounded-lg bg-bg p-3 text-center">
+            <button
+              type="button"
+              className="min-h-11 rounded border border-border px-4 py-1.5 text-sm font-semibold text-accent hover:bg-surface-hover"
+              onClick={rollAllRandomly}
+            >
+              Кинути все випадково
+            </button>
+            <p className="text-xs text-text-dim">Випадково обирає валюти й номінали, а тоді кидає d100 для кожного обраного.</p>
+          </div>
         </div>
       </Card>
 

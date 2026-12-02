@@ -1,4 +1,4 @@
-const { rollDie, rollDice } = require('./dice');
+const { rollDie, rollDice, rollDieLabel } = require('./dice');
 const { maxHp } = require('./stats');
 const { computeEffects, normalizeConditions, levelOf, setLevel, MAX_DATA_LEVEL } = require('./conditions');
 
@@ -96,7 +96,7 @@ function drinkPotion({ character, skills }, { healDie, portions }, rng = Math.ra
   if (halvedRolls.length) {
     excess += halvedRolls.length;
     const die = effects.skill_dice.immunity;
-    const roll = die ? rollDie(Number(die.slice(1)), rng) : 0;
+    const roll = die ? rollDieLabel(die, rng) : 0;
     const success = roll >= excess;
     const levels = Math.ceil(halvedRolls.length / 2);
     const added = success ? Math.floor(levels / 2) : levels;

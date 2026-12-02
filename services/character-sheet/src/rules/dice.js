@@ -24,4 +24,21 @@ function rollDice(count, sides, mode = 'normal', rng = Math.random) {
   };
 }
 
-module.exports = { rollDie, rollDice, MODE_TRIES };
+// Мітка кубика: `d12` або складена `3d4+4` (кубики навичок 16+, ініціатива
+// й натхнення рівнів 7–8) → { count, sides, flat }. Невалідне → null.
+function parseDie(label) {
+  const m = /^(\d*)d(\d+)(?:\+(\d+))?$/.exec(String(label ?? ''));
+  if (!m) return null;
+  return { count: m[1] ? Number(m[1]) : 1, sides: Number(m[2]), flat: m[3] ? Number(m[3]) : 0 };
+}
+
+// Кидок за міткою кубика → сума (разом із плоским бонусом).
+function rollDieLabel(label, rng = Math.random) {
+  const die = parseDie(label);
+  if (!die) return 0;
+  let total = die.flat;
+  for (let i = 0; i < die.count; i += 1) total += rollDie(die.sides, rng);
+  return total;
+}
+
+module.exports = { rollDie, rollDice, rollDieLabel, parseDie, MODE_TRIES };

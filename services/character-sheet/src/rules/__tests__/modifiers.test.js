@@ -11,6 +11,8 @@ const mod = (over) => ({
 const cleanEffects = (conditions = []) =>
   computeEffects(conditions, makeSkills(), 'fighter', makeCharacter({ conditions }));
 
+const effectsFor = (skills) => computeEffects([], skills, 'fighter', makeCharacter());
+
 describe('mergeRollModes — розділ 1.1.4', () => {
   it('лишає звичайний кидок без факторів', () => {
     expect(mergeRollModes([])).toBe('normal');
@@ -94,6 +96,26 @@ describe('rollProfiles', () => {
   it('кубик ініціативи береться з рівня Спритності', () => {
     const skills = makeSkills({ evasion: 12, acrobatics: 12, stealth: 12, sleight_of_hand: 12 });
     expect(rollProfiles([], cleanEffects(), skills).initiative.die).toBe('d20');
+  });
+
+  it('ініціатива рівнів 7–8 — складені кубики', () => {
+    const at = (v) => makeSkills({ evasion: v, acrobatics: v, stealth: v, sleight_of_hand: v });
+    expect(rollProfiles([], cleanEffects(), at(16)).initiative.die).toBe('2d8+4');
+    expect(rollProfiles([], cleanEffects(), at(20)).initiative.die).toBe('2d10+5');
+  });
+
+  it('ранг кубика не зсуває ініціативу поза сходинкою', () => {
+    const skills = makeSkills({ evasion: 12, acrobatics: 12, stealth: 12, sleight_of_hand: 12 });
+    const profiles = rollProfiles([mod({ target: 'initiative', mode: 'rank_up', value: 1 })], cleanEffects(), skills);
+    expect(profiles.initiative.die).toBe('d20');
+  });
+
+  it('rank_up від d12 дає 3d4+4, а кубик навички 16 — 3d4+4', () => {
+    const at = (v) => makeSkills({ strength: v });
+    const up = [mod({ target: 'strength', mode: 'rank_up', value: 1 })];
+    expect(rollProfiles(up, effectsFor(at(12)), at(12)).strength.die).toBe('3d4+4');
+    expect(rollProfiles([], effectsFor(at(16)), at(16)).strength.die).toBe('3d4+4');
+    expect(rollProfiles([], effectsFor(at(20)), at(20)).strength.die).toBe('3d6+4');
   });
 
   it('складає плоскі бонуси й піднімає ранг кубика', () => {

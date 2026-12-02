@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Sheet from './ui/Sheet';
 import Button from './ui/Button';
+import { GM_SKILL_MAX } from '../constants/characterSheet';
 
 // GM-only bulk editor: every skill's value and progress circles, all at
 // once, bypassing the player's edit menu entirely (matches the backend's
@@ -26,7 +27,7 @@ export default function GmSkillEditor({ open, onClose, characteristics, skillMap
     try {
       const updates = Object.entries(draft).map(([skill_key, d]) => ({
         skill_key,
-        value: Math.max(0, Math.min(12, d.value)),
+        value: Math.max(0, Math.min(GM_SKILL_MAX, d.value)),
         progress_marks: Math.max(0, Math.min(4, d.progress_marks)),
       }));
       await onSave(updates);
@@ -51,7 +52,7 @@ export default function GmSkillEditor({ open, onClose, characteristics, skillMap
                     <label className="flex items-center gap-1 text-xs text-text-dim">
                       Знач.
                       <input
-                        type="number" min={0} max={12}
+                        type="number" min={0} max={GM_SKILL_MAX}
                         className="w-14 rounded border border-border bg-bg px-1.5 py-1 text-center text-sm text-text"
                         value={d.value}
                         onChange={e => setField(skill.key, 'value', e.target.value)}

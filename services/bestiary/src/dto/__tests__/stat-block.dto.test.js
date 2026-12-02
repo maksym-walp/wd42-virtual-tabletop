@@ -6,14 +6,28 @@ describe('ATTRIBUTE_DICE_RANK', () => {
     expect(ATTRIBUTE_DICE_RANK[3]).toBe('d8');
   });
 
-  it('is a full 1..6 ladder', () => {
-    expect(ATTRIBUTE_DICE_RANK).toEqual({ 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20' });
+  it('is a full 1..8 ladder (7-8 are the GM-only composite dice)', () => {
+    expect(ATTRIBUTE_DICE_RANK).toEqual({ 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20', 7: '3d4+4', 8: '3d6+4' });
   });
 });
 
 describe('HEALTH_DICE_COUNT_BY_BODY', () => {
   it('matches the frontend PHYSIQUE_HEALTH table exactly', () => {
-    expect(HEALTH_DICE_COUNT_BY_BODY).toEqual({ 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21 });
+    expect(HEALTH_DICE_COUNT_BY_BODY).toEqual({ 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21, 7: 24, 8: 32 });
+  });
+});
+
+describe('attribute levels 7-8', () => {
+  const entry = { id: 'e1', name: 'Titan', dexterity: 8, body: 7, intelligence: 7, wisdom: 6, charisma: 1, health_die: 'd10' };
+
+  it('derives composite skill dice, health and initiative', () => {
+    const result = decorateStatBlock(entry);
+    result.skills.filter((s) => s.attribute === 'dexterity').forEach((s) => expect(s.dice).toBe('3d6+4'));
+    result.skills.filter((s) => s.attribute === 'body').forEach((s) => expect(s.dice).toBe('3d4+4'));
+    expect(result.health).toMatchObject({ count: 24, formula: '24d10' });
+    expect(result.initiative_die).toBe('2d10+5');
+    expect(decorateStatBlock({ ...entry, dexterity: 7 }).initiative_die).toBe('2d8+4');
+    expect(decorateStatBlock({ ...entry, dexterity: 6 }).initiative_die).toBe('d20');
   });
 });
 

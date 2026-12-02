@@ -1,16 +1,22 @@
 // NPCs and creatures have no per-skill level like a player
 // character does — their skills are derived purely from the 5 core attributes
-// (1..6). This mirrors the frontend's attribute -> die ladder used for agility's
+// (1..8; 7–8 — рівні, що в персонажа дають лише навички 16+ від майстра:
+// кубик навички 3d4+4 / 3d6+4). This mirrors the frontend's attribute -> die ladder used for agility's
 // initiative die (services/frontend/src/constants/characterSheet.js,
 // AGILITY_INITIATIVE), the only place in the app with this exact 6-step shape;
 // no backend equivalent existed before this DTO.
-const ATTRIBUTE_DICE_RANK = { 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20' };
+const ATTRIBUTE_DICE_RANK = { 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20', 7: '3d4+4', 8: '3d6+4' };
+
+// Кубик ініціативи за Спритністю — таблиця Спритності персонажа
+// (AGILITY_INITIATIVE у frontend/constants/characterSheet.js): до 6 збігається
+// з кубиком навичок, на 7–8 це складені кубики, відмінні від кубика Ухилення.
+const INITIATIVE_DIE_BY_DEXTERITY = { 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20', 7: '2d8+4', 8: '2d10+5' };
 
 // Health-dice count per body attribute value — the exact same body -> dice-
 // count table the frontend already uses for player characters
 // (PHYSIQUE_HEALTH in services/frontend/src/constants/characterSheet.js),
 // reused here instead of inventing a second scale for NPCs/creatures.
-const HEALTH_DICE_COUNT_BY_BODY = { 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21 };
+const HEALTH_DICE_COUNT_BY_BODY = { 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21, 7: 24, 8: 32 };
 
 // The 20 fixed skills and the attribute each is governed by, matching
 // character_sheet.skills' skill_key CHECK list and the frontend's
@@ -56,7 +62,8 @@ function decorateStatBlock(entry) {
   const die = entry.health_die || 'd6';
   const count = HEALTH_DICE_COUNT_BY_BODY[entry.body] ?? HEALTH_DICE_COUNT_BY_BODY[1];
   const health = { die, count, formula: `${count}${die}`, rolled: entry.rolled_health ?? null };
-  return { ...entry, skills, health };
+  const initiative_die = INITIATIVE_DIE_BY_DEXTERITY[entry.dexterity] ?? null;
+  return { ...entry, skills, health, initiative_die };
 }
 
-module.exports = { ATTRIBUTE_DICE_RANK, HEALTH_DICE_COUNT_BY_BODY, SKILLS, decorateStatBlock };
+module.exports = { ATTRIBUTE_DICE_RANK, INITIATIVE_DIE_BY_DEXTERITY, HEALTH_DICE_COUNT_BY_BODY, SKILLS, decorateStatBlock };

@@ -94,7 +94,7 @@ export const CHARACTERISTICS = [
   {
     key: 'intellect',
     label: 'Інтелект',
-    effect: (level) => level,
+    effect: (level) => ARTIFACT_SLOTS[level],
     effectLabel: 'Магічні артефакти',
     skills: [
       { key: 'history',    label: 'Історія' },
@@ -132,6 +132,11 @@ export const CHARACTERISTICS = [
 // Найвище можливе значення навички без бонусів раси.
 export const BASE_SKILL_MAX = 12;
 
+// Навичку вище BASE_SKILL_MAX гравець не здобуває ні критами, ні натхненням,
+// ні наративно — її призначає лише майстер (до GM_SKILL_MAX). Рівні 13–15 ще
+// належать до 6-го рівня характеристики, 16–19 — до 7-го, 20 — до 8-го.
+export const GM_SKILL_MAX = 20;
+
 // Раса (з конфігу адміна) може давати кожній характеристиці бонус/штраф до
 // значення навичок (value_bonus) і/або до їхньої стелі (max_bonus) —
 // characteristic_bonuses: [{ characteristic, value_bonus?, max_bonus? }].
@@ -155,18 +160,20 @@ export function raceSkillAdjustments(race) {
 // Ефективна стеля навички skillKey для цієї раси (типово 12).
 export function skillMaxFor(race, skillKey) {
   const { maxBonus } = raceSkillAdjustments(race);
-  return Math.max(1, BASE_SKILL_MAX + (maxBonus[skillKey] || 0));
+  return Math.max(1, Math.min(BASE_SKILL_MAX, BASE_SKILL_MAX + (maxBonus[skillKey] || 0)));
 }
 
 // minimum skill value required to keep characteristic at a given level
-export const LEVEL_MIN_VALUE = { 1: 1, 2: 4, 3: 6, 4: 8, 5: 10, 6: 12 };
+export const LEVEL_MIN_VALUE = { 1: 1, 2: 4, 3: 6, 4: 8, 5: 10, 6: 12, 7: 16, 8: 20 };
 
 // Progress circles per skill; filling them all and improving once more
 // raises the skill one level. See migration 69.
 export const SKILL_PROGRESS_MARKS = 4;
 
-// value → level (1..6)
+// value → level (1..8)
 export function valueToLevel(value) {
+  if (value >= 20)  return 8;
+  if (value >= 16)  return 7;
   if (value >= 12)  return 6;
   if (value >= 10)  return 5;
   if (value >= 8)   return 4;
@@ -175,8 +182,10 @@ export function valueToLevel(value) {
   return 1;
 }
 
-// value → modifier die label
+// value → modifier die label (12–15 d12, 16–19 3d4+4, 20 3d6+4)
 export function modifierDie(value) {
+  if (value >= 20)  return '3d6+4';
+  if (value >= 16)  return '3d4+4';
   if (value >= 12)  return 'd12';
   if (value >= 10)  return 'd10';
   if (value >= 8)   return 'd8';
@@ -193,16 +202,19 @@ export function skillsToCharLevel(skillValues) {
 }
 
 // Agility level → initiative die
-const AGILITY_INITIATIVE = { 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20' };
+export const AGILITY_INITIATIVE = { 1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20', 7: '2d8+4', 8: '2d10+5' };
 
 // Physique level → health dice count
-export const PHYSIQUE_HEALTH = { 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21 };
+export const PHYSIQUE_HEALTH = { 1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21, 7: 24, 8: 32 };
 
 // Wisdom level → heroic actions count
-const WISDOM_HEROIC = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5 };
+export const WISDOM_HEROIC = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 8 };
+
+// Intellect level → attuned artifacts count
+export const ARTIFACT_SLOTS = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 8, 8: 12 };
 
 // Charisma level → inspiration die
-const CHARISMA_INSPIRATION = { 1: '—', 2: 'd4', 3: 'd6', 4: 'd8', 5: 'd10', 6: 'd12' };
+export const CHARISMA_INSPIRATION = { 1: '—', 2: 'd4', 3: 'd6', 4: 'd8', 5: 'd10', 6: 'd12', 7: '2d8', 8: '2d10' };
 
 // Archetype healing die (one step below health die)
 export const HEALING_DIE = { fighter: 'd8', spellcaster: 'd4', rogue: 'd6' };

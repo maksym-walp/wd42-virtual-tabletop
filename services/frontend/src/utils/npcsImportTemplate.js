@@ -20,7 +20,7 @@ export function buildNpcsImportTemplate() {
 //   gender              — один з: male (чоловіча), female (жіноча), other (інша), unspecified (не вказано), або null
 //   age                 — ціле невід'ємне число або null
 //   dexterity, body, intelligence, wisdom, charisma
-//                       — обов'язкові, цілі від 1 до 6 (спритність, статура, інтелект, мудрість, харизма)
+//                       — обов'язкові, цілі від 1 до 8 (7–8 — майстерські рівні) (спритність, статура, інтелект, мудрість, харизма)
 //   health_die_override — один з: ${HEALTH_DICE.join(', ')}, або null (кістка здоров'я за видом)
 //   is_public           — true / false
 //

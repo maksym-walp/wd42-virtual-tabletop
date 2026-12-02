@@ -24,8 +24,8 @@
 
 Кожен запис у відповіді додатково несе обчислені поля (`src/dto/stat-block.dto.js`):
 
-- `skills` — 20 фіксованих навичок (перелік — [conventions](../conventions.md#20-навичок-персонажа)), кожна з `dice` (d4..d20), похідним від значення керуючого атрибута: `{1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20'}`.
-- `health` — `{ die, count, formula, rolled }`, наприклад `{ die: 'd10', count: 15, formula: '15d10', rolled: 87 }`. `die` — власний `health_die_override`, інакше `health_die` підвиду, інакше виду (міжсхемне читання `compendium.subspecies`/`compendium.species`), інакше `d6`. `count` — за атрибутом `body`: `{1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21}` (та сама таблиця, що й `PHYSIQUE_HEALTH` гравців).
+- `skills` — 20 фіксованих навичок (перелік — [conventions](../conventions.md#20-навичок-персонажа)), кожна з `dice` (d4..d20, на 7–8 — `3d4+4`/`3d6+4`), похідним від значення керуючого атрибута: `{1: 'd4', 2: 'd6', 3: 'd8', 4: 'd10', 5: 'd12', 6: 'd20', 7: '3d4+4', 8: '3d6+4'}`. Атрибути — цілі 1–8 (7–8 — майстерські рівні; міграція 131). `initiative_die` — кубик ініціативи за `dexterity` (до 6 = кубик навички, `7: '2d8+4'`, `8: '2d10+5'`).
+- `health` — `{ die, count, formula, rolled }`, наприклад `{ die: 'd10', count: 15, formula: '15d10', rolled: 87 }`. `die` — власний `health_die_override`, інакше `health_die` підвиду, інакше виду (міжсхемне читання `compendium.subspecies`/`compendium.species`), інакше `d6`. `count` — за атрибутом `body`: `{1: 6, 2: 11, 3: 15, 4: 18, 5: 20, 6: 21, 7: 24, 8: 32}` (та сама таблиця, що й `PHYSIQUE_HEALTH` гравців).
 
 ### Спорядження, заклинання, вміння (`/npcs/:id/{equipment,spells,abilities}`)
 

@@ -36,7 +36,7 @@
 | DELETE | `/:id` | автор запису | — | `{ message }` |
 | GET | `/:id/skills` | читання листа | — | `{ skills }` |
 | PUT | `/:id/skills` | автор запису | `{ updates: [{ skill_key, value?, progress_marks?, base_value? }] }` | `{ skills }` |
-| PATCH | `/:id/skills/:key` | автор запису | `{ value?, progress_marks?, base_value? }` — клампуються (`value`/`base_value` 0–12, `progress_marks` 0–4) | `{ skill }` |
+| PATCH | `/:id/skills/:key` | автор запису | `{ value?, progress_marks?, base_value? }` — клампуються (`value`/`base_value` 0–20, `progress_marks` 0–4). Гравець (власник, не майстер) обмежений рівнем 12: запитане значення обрізається до 12, позначки на 12+ скидаються, а навичку вище 12 змінює лише майстер (ГМ кампанії/адмін, не власник) — інакше `403`. Це перевіряє `skill.controller.js` (`isGmWriter`), не БД | `{ skill }` |
 | GET | `/:id/spells` | лише логін | — | `{ spells }` |
 | POST | `/:id/spells` | автор запису | `{ spell_id, form_tier? }` | `201 { spell }` / `400` (некоректна форма) / `403` (дерево не відкрило традицію чи складність; `missing`) / `404` (заклинання невидиме) |
 | PATCH | `/:id/spells/:spellId` | автор запису | `{ mastered?, cast_count?, form_tier? }` | `{ spell }` / `400` / `404` |
@@ -158,7 +158,7 @@
 | Таблиця | Призначення |
 |---|---|
 | `characters` | `user_id`, `name`, `archetype` (fighter/spellcaster/rogue), `race` (застаріле) + `race_id`, `people_id`, `people_bonus JSONB`, `is_public`, `backstory`, `notes`, вітали (`current_hp`, `current_magic`, `temp_hp`, `death_scale` −3…3 або `NULL`, `heroic_actions_used`, `health_dice_values[]`), `conditions JSONB` (`[{ type, level, skill_keys? }]`), таймер діяльності (`rest_timer_hours`, `timer_checks_done`, `timer_checks_passed`), `last_rest JSONB`, звикання до зілля (`potion_habit_rank`, `potion_habituated`, `potion_excess_portions`, міграція 111), `experience_points` (баланс), `money JSONB`, `spell_bonus`, `defense_bonus`, натхнення (`inspiration_used`, `narrative_inspiration_die`, `rogue_inspiration_die`, `rogue_inspiration_given_to`), `luck_current`/`luck_max`, `image_url`, `image_crop` |
-| `skills` | 20 фіксованих навичок на персонажа (повний перелік ключів і назв — [conventions](../conventions.md#20-навичок-персонажа)): `value` 0–12, `base_value` 0–12 (знімок після створення), `progress_marks` 0–4; унікальні за `(character_id, skill_key)` |
+| `skills` | 20 фіксованих навичок на персонажа (повний перелік ключів і назв — [conventions](../conventions.md#20-навичок-персонажа)): `value` 0–20 (13–20 лише від майстра), `base_value` 0–20 (знімок після створення), `progress_marks` 0–4; унікальні за `(character_id, skill_key)` |
 | `known_spells` | прогрес по заклинанню: `mastered`, `cast_count`, `form_tier`, `gm_granted` |
 | `abilities` | вміння (і маневри) листа: `ability_id`, `form_tier` |
 | `tree_progress` | відкриті вузли (`node_id` → `skill_tree.nodes`), `unlocked_at`; унікальні за `(character_id, node_id)` |
@@ -184,3 +184,25 @@ npm test
 ```
 
 Jest, без реальної БД — моделі мокають `pool` (`jest.mock('../../config/db')` + `src/config/__mocks__/db.js`), контролери мокають моделі та `authorize-character-write.js`. `src/rules/__tests__` — правила з детермінованим генератором (`src/rules/__helpers__/rules.js`): пороги таймера, складність, Витривалість 1–3, Хвороба, непритомність, кожна форма відпочинку, вибір стану, блок Втоми 5, Травма 5, падіння й шкала смерті; зілля — запас, драбина звикання, половинне зцілення, перевірка Імунітету, вплив відпочинку, попередній перегляд відпочинку.
+
+## Навички 13–20 і характеристики 7–8
+
+Навички вище 12 не здобуваються критами, натхненням чи наративно й не втрачаються ними — лише майстер. Таблиці в `src/rules/stats.js` (дзеркало — `frontend/src/constants/characterSheet.js`):
+
+| Навичка | Кубик | Рівень характеристики |
+|---|---|---|
+| 1–3 | — | 1 |
+| 4–11 | d4 / d6 / d8 / d10 (по парі) | 2–5 |
+| 12–15 | d12 | 6 |
+| 16–19 | 3d4+4 | 7 |
+| 20 | 3d6+4 | 8 |
+
+| Характеристика | Рівень 7 | Рівень 8 |
+|---|---|---|
+| Спритність — кубик ініціативи | 2d8+4 | 2d10+5 |
+| Тілобудова — кістки здоровʼя | 24 | 32 |
+| Інтелект — артефакти з налаштуванням | 8 | 12 |
+| Мудрість — героїчні дії | 6 | 8 |
+| Харизма — кубик ігрового натхнення | 2d8 | 2d10 |
+
+Кубик — рядок-мітка `dN` або `CdN+K` (`parseDie`/`rollDieLabel` у `rules/dice.js`). Сходинка рангів (`rank_up`/`rank_down`, Травма 2): `d4 → d6 → d8 → d10 → d12 → 3d4+4 → 3d6+4`; кубики поза сходинкою (ініціатива d20, 2d8+4…) рангами не зсуваються. Міграція 131 розширює CHECK `skills.value/base_value` до 0–20.

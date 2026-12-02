@@ -1,5 +1,5 @@
 const {
-  SKILL_KEYS, PHYSIQUE_SKILLS, LEVEL_MIN_VALUE, skillValues, skillDieSides, lowerRank,
+  SKILL_KEYS, PHYSIQUE_SKILLS, LEVEL_MIN_VALUE, skillValues, skillDie, lowerRank,
   physiqueLevel, baseMaxMagic,
 } = require('./stats');
 
@@ -86,10 +86,10 @@ function computeEffects(conditions, skills, archetype, character = {}) {
   const values = skillValues(skills);
   const skillDice = {};
   for (const key of SKILL_KEYS) {
-    let sides = skillDieSides(values[key] ?? 1);
-    if (disabled.includes(key)) sides = null;
-    else if (penalty[key]) sides = lowerRank(sides, penalty[key]);
-    skillDice[key] = sides ? `d${sides}` : null;
+    let die = skillDie(values[key] ?? 1);
+    if (disabled.includes(key)) die = null;
+    else if (penalty[key]) die = lowerRank(die, penalty[key]);
+    skillDice[key] = die;
   }
 
   const maxMagicBase = baseMaxMagic(archetype, skills);

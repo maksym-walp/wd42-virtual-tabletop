@@ -16,7 +16,7 @@ export function buildBestiaryImportTemplate() {
 //   description         — рядок або null
 //   history             — рядок або null
 //   dexterity, body, intelligence, wisdom, charisma
-//                       — обов'язкові, цілі від 1 до 6 (спритність, статура, інтелект, мудрість, харизма)
+//                       — обов'язкові, цілі від 1 до 8 (7–8 — майстерські рівні) (спритність, статура, інтелект, мудрість, харизма)
 //   health_die_override — один з: ${HEALTH_DICE.join(', ')}, або null (кістка здоров'я за видом)
 //   is_public           — true / false
 //
