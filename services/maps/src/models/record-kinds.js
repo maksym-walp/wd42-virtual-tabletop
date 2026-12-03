@@ -3,10 +3,13 @@
 // versions: years, description, gm_note, image, name/types overrides), so
 // their models/controllers are built per kind from these fixed literals.
 //
-// A record is readable by: an admin, its owner, anyone when is_public, and
-// anyone who can read a map it is placed on (a pin for a location, a contour
-// for a region) — so clicking a marker on a shared map works for a private
-// record too. gm_note stays owner/admin-only regardless.
+// A record is readable by: an admin, its owner, anyone when is_public, and —
+// for a PRIVATE record — anyone to whom one of its placements (a pin for a
+// location, a contour for a region) is actually shown: the map's owner, or a
+// reader of a public map whose campaign (linked to that map) is listed in the
+// placement's visible_campaign_ids. A private record's placement with no
+// campaigns listed is shown to nobody but the map owner. gm_note stays
+// owner/admin-only regardless.
 const KINDS = {
   location: {
     key: 'location',
@@ -36,15 +39,44 @@ const KINDS = {
   },
 };
 
-// SQL predicate: "record `alias` of `kind` is placed on a map the user can
-// read". `u` is the user-id placeholder (e.g. '$2').
+// SQL: the campaigns linked to map `mapExpr` (campaigns.campaign_maps) that
+// user `u` is a member of — the GM, or the owner of an attached character
+// (same rule as CampaignMembershipModel.memberCampaignIdsForMap).
+function memberCampaignsOfMapSql(mapExpr, u) {
+  return `ARRAY(
+    SELECT cm.campaign_id
+    FROM campaigns.campaign_maps cm
+    JOIN campaigns.campaigns cp ON cp.id = cm.campaign_id
+    LEFT JOIN campaigns.campaign_characters cc ON cc.campaign_id = cp.id
+    LEFT JOIN character_sheet.characters c ON c.id = cc.character_id
+    WHERE cm.map_id = ${mapExpr} AND (cp.gm_id = ${u} OR c.user_id = ${u})
+  )`;
+}
+
+// SQL predicate: "a placement of PRIVATE record `alias` of `kind` is shown to
+// the user" — on a map they own, or on a public map with a placement listing
+// one of their campaigns linked to that map. `u` is the user-id placeholder
+// (e.g. '$2').
 function placedOnReadableMapSql(kind, alias, u) {
   const k = KINDS[kind];
   return `EXISTS (
     SELECT 1 FROM ${k.placementTable} pl
     JOIN maps.maps pm ON pm.id = pl.map_id
-    WHERE pl.${k.fk} = ${alias}.id AND (pm.created_by = ${u} OR pm.is_public = true)
+    WHERE pl.${k.fk} = ${alias}.id
+      AND (pm.created_by = ${u}
+        OR (pm.is_public = true AND pl.visible_campaign_ids && ${memberCampaignsOfMapSql('pm.id', u)}))
   )`;
+}
+
+// SQL predicate for a map READER (not its owner/admin): is placement `pl`
+// of record `rec` shown to them? `campaigns` is the placeholder of their
+// member campaigns on this map, `u` of their user id.
+//   - public record (or their own): no campaign restriction, or one of
+//     their campaigns listed;
+//   - private record: only when one of their campaigns is listed.
+function placementShownToReaderSql(pl, rec, campaigns, u) {
+  return `(${pl}.visible_campaign_ids && ${campaigns}::uuid[]
+    OR ((${rec}.is_public = true OR ${rec}.created_by = ${u}) AND array_length(${pl}.visible_campaign_ids, 1) IS NULL))`;
 }
 
 // SQL predicate: full read visibility of record `alias` (see header). `u` /
@@ -54,4 +86,4 @@ function recordVisibleSql(kind, alias, u, admin) {
     OR ${placedOnReadableMapSql(kind, alias, u)})`;
 }
 
-module.exports = { KINDS, placedOnReadableMapSql, recordVisibleSql };
+module.exports = { KINDS, placedOnReadableMapSql, recordVisibleSql, placementShownToReaderSql };

@@ -15,7 +15,10 @@ export default function VisibilityFields({ value, onChange, lenses = [], campaig
         <MultiSelectDropdown options={lensOptions} value={value.lens_ids} onChange={(lens_ids) => set({ lens_ids })} placeholder="Усі шари" />
       </Field>
 
-      <Field label="Видима в кампаніях" hint="Порожньо — видима в будь-якій кампанії, що має доступ до мапи.">
+      <Field
+        label="Видима в кампаніях"
+        hint="Порожньо — видима всім, хто бачить мапу, але лише якщо сам запис публічний. Приватну локацію чи регіон бачать тільки учасники вибраних тут кампаній."
+      >
         <MultiSelectDropdown
           options={campaignOptions}
           value={value.visible_campaign_ids}

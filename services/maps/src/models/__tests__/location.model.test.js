@@ -42,12 +42,15 @@ describe('record model (locations)', () => {
     expect(params).toEqual(['u1', false, '%rive%']);
   });
 
-  it('isPlacedOnReadableMap joins pins -> maps with the readability filter', async () => {
+  it('isPlacedOnReadableMap: own map, or a public map whose pin lists one of the user\'s campaigns', async () => {
     pool.query.mockResolvedValueOnce({ rows: [{ '?column?': 1 }] });
     const ok = await LocationModel.isPlacedOnReadableMap('loc1', 'u1');
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).toMatch(/maps\.map_pins/);
-    expect(sql).toMatch(/pm\.created_by = \$2 OR pm\.is_public = true/);
+    expect(sql).toMatch(/pm\.created_by = \$2/);
+    // a private record is reachable through a public map only via a listed campaign
+    expect(sql).toMatch(/pm\.is_public = true AND pl\.visible_campaign_ids && ARRAY\(/);
+    expect(sql).toMatch(/campaigns\.campaign_maps/);
     expect(params).toEqual(['loc1', 'u1']);
     expect(ok).toBe(true);
   });

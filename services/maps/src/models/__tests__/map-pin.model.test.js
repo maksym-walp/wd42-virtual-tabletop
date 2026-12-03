@@ -22,19 +22,20 @@ describe('MapPinModel.listByMap', () => {
 });
 
 describe('MapPinModel.listVisibleToPlayer', () => {
-  it('keeps pins with an empty visible_campaign_ids or one overlapping memberCampaignIds', async () => {
+  it('public (or own) location: unrestricted or a listed member campaign; private: only a listed member campaign', async () => {
     pool.query.mockResolvedValueOnce({ rows: [{ id: 'p1' }] });
-    await MapPinModel.listVisibleToPlayer('m1', ['camp-1', 'camp-2']);
+    await MapPinModel.listVisibleToPlayer('m1', ['camp-1', 'camp-2'], 'u1');
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).toMatch(/JOIN maps\.locations/);
-    expect(sql).toMatch(/array_length\(p\.visible_campaign_ids, 1\) IS NULL OR p\.visible_campaign_ids && \$2::uuid\[\]/);
-    expect(params).toEqual(['m1', ['camp-1', 'camp-2']]);
+    expect(sql).toMatch(/p\.visible_campaign_ids && \$2::uuid\[\]/);
+    expect(sql).toMatch(/\(l\.is_public = true OR l\.created_by = \$3\) AND array_length\(p\.visible_campaign_ids, 1\) IS NULL/);
+    expect(params).toEqual(['m1', ['camp-1', 'camp-2'], 'u1']);
   });
 
-  it('passes an empty memberCampaignIds array through as-is (only unrestricted pins match)', async () => {
+  it('passes an empty memberCampaignIds array through as-is', async () => {
     pool.query.mockResolvedValueOnce({ rows: [] });
-    await MapPinModel.listVisibleToPlayer('m1', []);
-    expect(pool.query.mock.calls[0][1]).toEqual(['m1', []]);
+    await MapPinModel.listVisibleToPlayer('m1', [], 'u1');
+    expect(pool.query.mock.calls[0][1]).toEqual(['m1', [], 'u1']);
   });
 });
 

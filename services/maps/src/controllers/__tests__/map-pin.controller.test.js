@@ -48,7 +48,7 @@ describe('MapPinController.list', () => {
     const res = mockRes();
     await MapPinController.list(mockReq({ params: { mapId: 'm1' }, user: PLAYER }), res);
     expect(CampaignMembershipModel.memberCampaignIdsForMap).toHaveBeenCalledWith('m1', 'p-1');
-    expect(MapPinModel.listVisibleToPlayer).toHaveBeenCalledWith('m1', []);
+    expect(MapPinModel.listVisibleToPlayer).toHaveBeenCalledWith('m1', [], 'p-1');
   });
 
   it('passes every campaign the player belongs to on this map, regardless of query params', async () => {
@@ -56,7 +56,7 @@ describe('MapPinController.list', () => {
     MapPinModel.listVisibleToPlayer.mockResolvedValue([]);
     const res = mockRes();
     await MapPinController.list(mockReq({ params: { mapId: 'm1' }, query: { campaign_id: 'camp-9' }, user: PLAYER }), res);
-    expect(MapPinModel.listVisibleToPlayer).toHaveBeenCalledWith('m1', ['camp-1', 'camp-2']);
+    expect(MapPinModel.listVisibleToPlayer).toHaveBeenCalledWith('m1', ['camp-1', 'camp-2'], 'p-1');
   });
 });
 

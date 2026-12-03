@@ -50,7 +50,7 @@ describe('MapRegionController.list', () => {
     MapRegionModel.listVisibleToPlayer.mockResolvedValue([]);
     const res2 = mockRes();
     await MapRegionController.list(mockReq({ params: { mapId: 'm1' }, user: PLAYER }), res2);
-    expect(MapRegionModel.listVisibleToPlayer).toHaveBeenCalledWith('m1', ['c1']);
+    expect(MapRegionModel.listVisibleToPlayer).toHaveBeenCalledWith('m1', ['c1'], 'p-1');
   });
 });
 

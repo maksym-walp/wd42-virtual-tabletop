@@ -108,9 +108,10 @@ const MapPinController = {
     if (!canReadMap(map, req.user)) return res.status(403).json({ message: 'Доступ заборонено' });
 
     // The map owner/admin ("GM" for a standalone map) sees every pin
-    // unfiltered, including its full visible_campaign_ids. Anyone else only
-    // sees pins with no campaign restriction, plus pins scoped to any campaign
-    // this map is linked to that they're actually a member of — computed
+    // unfiltered, including its full visible_campaign_ids. Anyone else sees a
+    // public location's pin when it has no campaign restriction or lists a
+    // campaign (linked to this map) they're a member of, and a PRIVATE
+    // location's pin only in the latter case — membership is computed
     // server-side so it's the same on a refresh or a shared link.
     if (canWriteMap(map, req.user)) {
       const pins = await MapPinModel.listByMap(map.id);
@@ -118,7 +119,7 @@ const MapPinController = {
     }
 
     const memberCampaignIds = await memberCampaignIdsForMap(map.id, req.user.sub);
-    const pins = await MapPinModel.listVisibleToPlayer(map.id, memberCampaignIds);
+    const pins = await MapPinModel.listVisibleToPlayer(map.id, memberCampaignIds, req.user.sub);
     res.json({ pins });
   },
 

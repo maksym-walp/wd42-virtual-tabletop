@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { placementShownToReaderSql } = require('./record-kinds');
 
 // A pin = a point on a map + a location. The pin owns the marker (icon +
 // zoom level), its visibility (lenses, campaigns, [start_year, end_year]
@@ -14,6 +15,7 @@ const PIN_SELECT = `
   p.*,
   l.name  AS location_name,
   l.types AS location_types,
+  l.is_public AS location_is_public,
   COALESCE((
     SELECT json_agg(json_build_object(
              'start_year', v.start_year,
@@ -52,19 +54,19 @@ const MapPinModel = {
     return rows;
   },
 
-  // Same as listByMap, but drops any pin whose visible_campaign_ids is
-  // non-empty and shares none of memberCampaignIds — for a regular reader
-  // (not the map owner/admin). array_length(..., 1) IS NULL is the "is this
-  // array empty" check in Postgres; `&&` is array overlap.
-  async listVisibleToPlayer(mapId, memberCampaignIds) {
+  // For a regular reader (not the map owner/admin): a pin of a PUBLIC
+  // location (or the reader's own) shows when it has no campaign restriction
+  // or lists one of memberCampaignIds; a pin of a PRIVATE location shows only
+  // when it lists one of memberCampaignIds (see placementShownToReaderSql).
+  async listVisibleToPlayer(mapId, memberCampaignIds, userId) {
     const { rows } = await pool.query(
       `SELECT ${PIN_SELECT}
        FROM maps.map_pins p
        JOIN maps.locations l ON l.id = p.location_id
        WHERE p.map_id = $1
-         AND (array_length(p.visible_campaign_ids, 1) IS NULL OR p.visible_campaign_ids && $2::uuid[])
+         AND ${placementShownToReaderSql('p', 'l', '$2', '$3')}
        ORDER BY p.created_at ASC`,
-      [mapId, memberCampaignIds]
+      [mapId, memberCampaignIds, userId]
     );
     return rows;
   },

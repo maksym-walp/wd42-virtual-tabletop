@@ -106,7 +106,7 @@ const MapRegionController = {
       return res.json({ regions: await MapRegionModel.listByMap(map.id) });
     }
     const memberCampaignIds = await memberCampaignIdsForMap(map.id, req.user.sub);
-    res.json({ regions: await MapRegionModel.listVisibleToPlayer(map.id, memberCampaignIds) });
+    res.json({ regions: await MapRegionModel.listVisibleToPlayer(map.id, memberCampaignIds, req.user.sub) });
   },
 
   async add(req, res) {

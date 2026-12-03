@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { placementShownToReaderSql } = require('./record-kinds');
 
 // A region placed on a map: style (map-wide colour + fill opacity, with
 // per-lens overrides in lens_styles), visibility (lenses, campaigns, lifetime,
@@ -12,6 +13,7 @@ const SELECT = `
   mr.*,
   g.name  AS region_name,
   g.types AS region_types,
+  g.is_public AS region_is_public,
   g.created_by AS region_created_by,
   COALESCE((
     SELECT json_agg(json_build_object(
@@ -46,16 +48,17 @@ const MapRegionModel = {
     return rows;
   },
 
-  // Same campaign filter as MapPinModel.listVisibleToPlayer.
-  async listVisibleToPlayer(mapId, memberCampaignIds) {
+  // Same reader filter as MapPinModel.listVisibleToPlayer: a private
+  // region's contour shows only to members of a listed campaign.
+  async listVisibleToPlayer(mapId, memberCampaignIds, userId) {
     const { rows } = await pool.query(
       `SELECT ${SELECT}
        FROM maps.map_regions mr
        JOIN maps.regions g ON g.id = mr.region_id
        WHERE mr.map_id = $1
-         AND (array_length(mr.visible_campaign_ids, 1) IS NULL OR mr.visible_campaign_ids && $2::uuid[])
+         AND ${placementShownToReaderSql('mr', 'g', '$2', '$3')}
        ORDER BY mr.created_at ASC`,
-      [mapId, memberCampaignIds]
+      [mapId, memberCampaignIds, userId]
     );
     return rows;
   },
