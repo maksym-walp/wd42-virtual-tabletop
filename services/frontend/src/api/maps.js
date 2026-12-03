@@ -26,6 +26,18 @@ const mapsApi = {
     return data.map;
   },
 
+  // Export for AI tools: one JSON with every version of everything the viewer
+  // may see + derived spatial facts for the state at `year` on `lensId`.
+  async exportMap(id, { year, lensId, aspect } = {}) {
+    const params = new URLSearchParams();
+    if (year != null) params.set('year', String(year));
+    if (lensId) params.set('lens_id', lensId);
+    if (aspect) params.set('aspect', String(aspect));
+    const qs = params.toString();
+    const { data } = await api.get(`${BASE}/${id}/export${qs ? `?${qs}` : ''}`);
+    return data;
+  },
+
   async removeMap(id) {
     await api.delete(`${BASE}/${id}`);
   },

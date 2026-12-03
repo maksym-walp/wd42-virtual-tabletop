@@ -5,6 +5,7 @@ const MapLensController = require('../controllers/map-lens.controller');
 const MapLensVersionController = require('../controllers/map-lens-version.controller');
 const MapPinController = require('../controllers/map-pin.controller');
 const MapRegionController = require('../controllers/map-region.controller');
+const MapExportController = require('../controllers/map-export.controller');
 
 const router = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -18,6 +19,9 @@ router.get('/:id', wrap(MapController.getOne));
 router.patch('/:id', wrap(MapController.update));
 router.patch('/:id/owner', wrap(MapController.setOwner));
 router.delete('/:id', wrap(MapController.remove));
+
+// Export for AI tools: one JSON with all versions + derived spatial facts
+router.get('/:mapId/export', wrap(MapExportController.export));
 
 // Lenses (image layers of a map)
 router.get('/:mapId/lenses', wrap(MapLensController.list));

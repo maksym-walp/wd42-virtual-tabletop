@@ -54,6 +54,19 @@ function createRecordModel(kindKey) {
       return rows[0] || null;
     },
 
+    // Several records with all their versions in one query (map export).
+    async findManyWithVersions(ids) {
+      if (!ids.length) return [];
+      const { rows } = await pool.query(
+        `SELECT r.*, ou.username AS owner_username, ${VERSIONS_AGG}
+         FROM ${T} r
+         LEFT JOIN auth.users ou ON ou.id = r.created_by
+         WHERE r.id = ANY($1::uuid[])`,
+        [ids]
+      );
+      return rows;
+    },
+
     // The owner's own records (export of the whole library).
     async listByOwner(userId) {
       const { rows } = await pool.query(

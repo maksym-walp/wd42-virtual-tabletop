@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowLeft, Layers, SlidersHorizontal, Eye, EyeOff, Upload, Trash2, Globe, Lock, Pencil, Check, X as XIcon, MapPin, Plus, Clock, ImageIcon, Ruler, Hexagon, Undo2, Save, Palette, Spline } from 'lucide-react';
+import { ArrowLeft, Layers, SlidersHorizontal, Eye, EyeOff, Upload, Trash2, Globe, Lock, Pencil, Check, X as XIcon, MapPin, Plus, Clock, ImageIcon, Ruler, Hexagon, Download, Undo2, Save, Palette, Spline } from 'lucide-react';
 import mapsApi from '../api/maps';
 import campaignApi from '../api/campaigns';
 import mediaApi, { MAX_UPLOAD_BYTES, ACCEPTED_IMAGE_TYPES } from '../api/media';
@@ -26,6 +26,8 @@ import ChangeOwnerControl from '../components/ChangeOwnerControl';
 import { inputClass } from '../components/ui/Field';
 import { useAuth } from '../context/AuthContext';
 import ShareButton from '../components/ShareButton';
+import { downloadBlob, downloadJsonFile } from '../utils/downloadJson';
+import { renderOverview, loadImage } from '../utils/mapOverviewImage';
 
 export default function MapView() {
   const { id } = useParams();
@@ -76,6 +78,7 @@ export default function MapView() {
   // { placementId, versionId, rings: [[{x,y}]] (closed parts), current: [{x,y}] (part being drawn) }
   const [draft, setDraft] = useState(null);
   const [draftSaving, setDraftSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   // Scale calibration (owner only) — click two reference points on the
   // currently displayed image, then enter the real distance between them.
@@ -355,6 +358,41 @@ export default function MapView() {
     } catch {
       setLenses(previous);
       setError('Не вдалось видалити шар');
+    }
+  };
+
+  // Export for AI tools: map.json (every version of everything the viewer may
+  // see + derived spatial facts for the state shown now) and a downsized
+  // overview image of that state with a labelled grid and numbered pins. The
+  // image is drawn in the browser from the JSON, so the two always match. If
+  // the image can't be built (huge layer, CORS), the JSON is still downloaded.
+  const handleExportForAi = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      let image = null;
+      try {
+        image = activeImageUrl ? await loadImage(activeImageUrl) : null;
+      } catch { /* JSON-only fallback below */ }
+      const aspect = image ? image.naturalWidth / image.naturalHeight : undefined;
+      const data = await mapsApi.exportMap(id, { year: filterYear, lensId: activeLens?.id, aspect });
+      const slug = (map.name || 'map').trim().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'map';
+      const prefix = `${slug}_${filterYear != null ? filterYear : 'all'}`;
+      if (image) {
+        try {
+          const { blob } = await renderOverview({ image, data });
+          data.view.image_file = `${prefix}_overview.jpg`;
+          downloadJsonFile(data, `${prefix}_map.json`);
+          downloadBlob(blob, data.view.image_file);
+          return;
+        } catch { /* fall through to JSON only */ }
+      }
+      downloadJsonFile(data, `${prefix}_map.json`);
+      setError('Зображення зібрати не вдалось (завелике або недоступне) — завантажено лише JSON.');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Не вдалось зробити експорт');
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -659,6 +697,16 @@ export default function MapView() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-semibold text-text-muted hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Ruler size={13} /> Рулетка
+              </button>
+            )}
+            {activeLens && (
+              <button
+                onClick={handleExportForAi}
+                disabled={exporting}
+                title="JSON з усіма даними мапи + зменшене зображення з сіткою — для роботи з ШІ"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-semibold text-text-muted hover:bg-surface-hover disabled:opacity-50"
+              >
+                <Download size={13} /> {exporting ? 'Експорт…' : 'Експорт для ШІ'}
               </button>
             )}
             {isOwner && activeLens && !placing && (
