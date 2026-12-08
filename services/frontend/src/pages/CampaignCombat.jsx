@@ -4,6 +4,12 @@ import campaignApi from '../api/campaigns';
 import characterApi from '../api/characterSheet';
 import npcsApi from '../api/npcs';
 import bestiaryApi from '../api/bestiary';
+import equipmentApi from '../api/equipment';
+import spellbookApi from '../api/spellbook';
+import abilitiesApi from '../api/abilities';
+import { ATTRIBUTE_LABELS, HEALTH_DICE } from '../constants/compendium';
+import { STAT_BLOCK_KINDS } from '../constants/statBlocks';
+import CatalogAttachPicker from '../components/compendium/CatalogAttachPicker';
 import mediaApi, { MAX_UPLOAD_BYTES, ACCEPTED_IMAGE_TYPES } from '../api/media';
 import { computeMaxHp, computePassiveDefense } from '../utils/characterCombatStats';
 import { buildRollFormula, mergeRollModes, shiftRank } from '../utils/rollProfile';
@@ -53,10 +59,16 @@ const compactInputClass =
   'shrink-0 rounded-lg border border-border bg-bg px-1.5 py-1 text-sm text-text ' +
   'focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30';
 
+// Ухилення та ініціатива тут не вводяться — їх кидають кубиком у бою, а
+// кубики беруться з рівнів характеристик. Здоровʼя порожнє = розрахувати з
+// Тілобудови; тимчасові ХП нового НІПа завжди 0.
+const ATTRIBUTE_KEYS = Object.keys(ATTRIBUTE_LABELS);
 const EMPTY_NPC_FORM = {
-  name: '', passive_defense: 0, active_defense: 0, health: 0, max_health: 0,
-  temp_hp: 0, initiative: 0, notes: '', description: '',
+  name: '', passive_defense: 0, defense_bonus: 0, auto_defense: true, health_die: '', health: '', max_health: '',
+  dexterity: 3, body: 3, intelligence: 3, wisdom: 3, charisma: 3,
+  notes: '', description: '',
 };
+const ATTRIBUTE_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 // Гравці для NPC, де is_hidden === false, все одно не бачать точних чисел —
 // рядок лишається (ім'я/опис для атмосфери), але цифри й нотатки затерті на
@@ -1537,34 +1549,96 @@ function AddPlayerSheet({ open, campaignId, sceneId, characters, onClose, onAdde
 function AddNpcSheet({ open, campaignId, sceneId, onClose, onAdded }) {
   const [subMode, setSubMode] = useState('compendium'); // 'manual' | 'compendium'
   const [form, setForm] = useState(EMPTY_NPC_FORM);
-  const [saving, setSaving] = useState(false);
+  const [loadout, setLoadout] = useState({ equipment: [], spells: [], abilities: [] });
+  const [catalogs, setCatalogs] = useState(null); // { equipment: Map, spells: Map, abilities: Map }
+  const [saving, setSaving] = useState('');       // '' | 'temp' | 'npc' | 'creature'
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) { setSubMode('compendium'); setForm(EMPTY_NPC_FORM); setError(''); }
+    if (open) {
+      setSubMode('compendium'); setForm(EMPTY_NPC_FORM); setError('');
+      setLoadout({ equipment: [], spells: [], abilities: [] });
+    }
   }, [open]);
+
+  // Каталоги потрібні лише щоб показати назви обраних предметів/заклинань/вмінь.
+  useEffect(() => {
+    if (!open || subMode !== 'manual' || catalogs) return;
+    Promise.all([equipmentApi.getAll(), spellbookApi.getAll(), abilitiesApi.getAll()].map((p) => p.catch(() => [])))
+      .then(([eq, sp, ab]) => setCatalogs({
+        equipment: new Map(eq.map((i) => [i.id, i])),
+        spells: new Map(sp.map((i) => [i.id, i])),
+        abilities: new Map(ab.map((i) => [i.id, i])),
+      }));
+  }, [open, subMode, catalogs]);
 
   if (!open) return null;
 
   const setText = (key) => (e) => setForm((prev) => ({ ...prev, [key]: e.target.value }));
   const setInt = (key) => (v) => setForm((prev) => ({ ...prev, [key]: v }));
+  const setAttr = (key) => (e) => setForm((prev) => ({ ...prev, [key]: Number(e.target.value) }));
 
-  const handleAdd = async () => {
+  // Пасивний захист = захист обладунку зі спорядження (якщо кілька — найкращий,
+  // одягнути можна лише один) або вписана база, плюс бонус особливих умов.
+  const armorDefense = Math.max(0, ...loadout.equipment.map((id) => {
+    const item = catalogs?.equipment.get(id);
+    return item?.type === 'armor' ? (item.defense_value || 0) : 0;
+  }));
+  const passiveDefense = (form.auto_defense ? armorDefense : form.passive_defense) + (form.defense_bonus || 0);
+
+  // [list key, id field on attached rows, joined-item key the picker reads]
+  const attach = (list, idField, itemKey) => ({
+    attached: loadout[list].map((id) => ({ [idField]: id, [itemKey]: catalogs?.[list].get(id) })),
+    attachedIdField: idField,
+    onAdd: (id) => setLoadout((prev) => (prev[list].includes(id) ? prev : { ...prev, [list]: [...prev[list], id] })),
+    onRemove: (id) => setLoadout((prev) => ({ ...prev, [list]: prev[list].filter((x) => x !== id) })),
+  });
+
+  // mode: 'temp' — істота лише для цього бою (зникне з комбатантом);
+  // 'npc' / 'creature' — одразу зберегти в каталог НІПів / бестіарій.
+  const handleAdd = async (mode) => {
     if (!form.name.trim()) { setError('Вкажіть імʼя'); return; }
-    setSaving(true);
+    setSaving(mode);
     setError('');
     try {
-      await campaignApi.addCombatant(campaignId, sceneId, { ...form, name: form.name.trim() });
+      const record = {
+        name: form.name.trim(),
+        description: form.description,
+        health_die_override: form.health_die || null,
+        ...Object.fromEntries(ATTRIBUTE_KEYS.map((k) => [k, Number(form[k])])),
+      };
+      const kind = mode === 'npc' ? STAT_BLOCK_KINDS.npc : STAT_BLOCK_KINDS.creature;
+      const created = await kind.api.create(mode === 'temp' ? { ...record, is_temporary: true } : record);
+      try {
+        await Promise.all([
+          ...loadout.equipment.map((id) => kind.api.addEquipment(created.id, id)),
+          ...loadout.spells.map((id) => kind.api.addSpell(created.id, id)),
+          ...loadout.abilities.map((id) => kind.api.addAbility(created.id, id)),
+        ]);
+        await campaignApi.addCombatantsFromCompendium(campaignId, sceneId, {
+          compendium_entry_id: created.id,
+          quantity: 1,
+          health: form.health || undefined,
+          max_health: form.max_health || undefined,
+          passive_defense: passiveDefense,
+          notes: form.notes,
+          description: form.description,
+        });
+      } catch (err) {
+        // Не лишаємо напівстворений запис — особливо тимчасовий, якого ніхто не побачить.
+        if (mode === 'temp') await kind.api.remove(created.id).catch(() => {});
+        throw err;
+      }
       onAdded();
     } catch (err) {
       setError(err.response?.data?.message || 'Не вдалось додати NPC');
     } finally {
-      setSaving(false);
+      setSaving('');
     }
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Новий NPC">
+    <Sheet open={open} onClose={onClose} title="Новий NPC" size="xl">
       <div className="flex flex-col gap-4">
         <div className="inline-flex self-start overflow-hidden rounded-lg border border-border">
           <button
@@ -1585,37 +1659,114 @@ function AddNpcSheet({ open, campaignId, sceneId, onClose, onAdded }) {
           <CompendiumNpcFields campaignId={campaignId} sceneId={sceneId} onAdded={onAdded} />
         ) : (
           <>
-            <Field label="Імʼя">
-              <input className={inputClass} value={form.name} onChange={setText('name')} maxLength={200} />
-            </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Пасивний захист">
-                <IntInput className={inputClass} value={form.passive_defense} onChange={setInt('passive_defense')} />
-              </Field>
-              <Field label="Ухилення">
-                <IntInput className={inputClass} value={form.active_defense} onChange={setInt('active_defense')} />
-              </Field>
-              <Field label="Здоров'я">
-                <IntInput className={inputClass} value={form.health} onChange={setInt('health')} />
-              </Field>
-              <Field label="Максимальне здоров'я">
-                <IntInput className={inputClass} value={form.max_health} onChange={setInt('max_health')} />
-              </Field>
-              <Field label="Тимчасові ХП">
-                <IntInput className={inputClass} value={form.temp_hp} onChange={setInt('temp_hp')} />
-              </Field>
-              <Field label="Ініціатива">
-                <IntInput className={inputClass} value={form.initiative} onChange={setInt('initiative')} />
-              </Field>
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="flex flex-col gap-4">
+                <Field label="Імʼя">
+                  <input className={inputClass} value={form.name} onChange={setText('name')} maxLength={200} />
+                </Field>
+
+                <div>
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wide text-text-dim">Рівні характеристик</p>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+                    {ATTRIBUTE_KEYS.map((key) => (
+                      <Field key={key} label={ATTRIBUTE_LABELS[key]}>
+                        <select className={inputClass} value={form[key]} onChange={setAttr(key)}>
+                          {ATTRIBUTE_LEVELS.map((n) => <option key={n} value={n}>{n}</option>)}
+                        </select>
+                      </Field>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-xs text-text-dim">
+                    Від рівнів залежать кубики навичок, ухилення й ініціативи — їх кидають у бою.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Кубик здоров'я">
+                    <select className={inputClass} value={form.health_die} onChange={setText('health_die')}>
+                      <option value="">Авто (d6)</option>
+                      {HEALTH_DICE.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </Field>
+                  <span />
+                  <Field label="Здоров'я">
+                    <IntInput className={inputClass} value={form.health} onChange={setInt('health')} placeholder="авто" />
+                  </Field>
+                  <Field label="Макс. здоров'я">
+                    <IntInput className={inputClass} value={form.max_health} onChange={setInt('max_health')} placeholder="авто" />
+                  </Field>
+                </div>
+                <p className="-mt-2 text-xs text-text-dim">
+                  Порожнє здоровʼя розраховується з Тілобудови: кількість кубиків залежить від її рівня, ранг — від обраного кубика.
+                </p>
+
+                <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
+                  <label className="flex items-center gap-2 text-sm text-text">
+                    <input
+                      type="checkbox" checked={form.auto_defense}
+                      onChange={(e) => setForm((prev) => ({ ...prev, auto_defense: e.target.checked }))}
+                    />
+                    Пасивний захист від обладунку зі спорядження
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {form.auto_defense ? (
+                      <Field label="Захист обладунку">
+                        <input className={inputClass} value={armorDefense} readOnly />
+                      </Field>
+                    ) : (
+                      <Field label="Пасивний захист">
+                        <IntInput className={inputClass} value={form.passive_defense} onChange={setInt('passive_defense')} />
+                      </Field>
+                    )}
+                    <Field label="Особливі умови (+ до захисту)">
+                      <IntInput className={inputClass} value={form.defense_bonus} onChange={setInt('defense_bonus')} />
+                    </Field>
+                  </div>
+                  <p className="text-xs text-text-dim">Підсумковий пасивний захист: <b className="text-text">{passiveDefense}</b></p>
+                </div>
+
+                <Field label="Примітки">
+                  <input className={inputClass} value={form.notes} onChange={setText('notes')} />
+                </Field>
+                <Field label="Опис">
+                  <textarea className={`${inputClass} resize-y`} rows={3} value={form.description} onChange={setText('description')} />
+                </Field>
+              </div>
+
+              <div className="flex flex-col gap-5">
+                <CatalogAttachPicker
+                  label="Спорядження" addLabel="Додати предмет" catalogApi={equipmentApi}
+                  itemMeta={(item) => item.damage_die || (item.defense_value != null ? `захист ${item.defense_value}` : '')}
+                  {...attach('equipment', 'equipment_id', 'equipment')}
+                />
+                <CatalogAttachPicker
+                  label="Заклинання" addLabel="Додати заклинання" catalogApi={spellbookApi}
+                  itemMeta={(item) => item.spell_kind || ''}
+                  {...attach('spells', 'spell_id', 'spell')}
+                />
+                <CatalogAttachPicker
+                  label="Вміння" addLabel="Додати вміння" catalogApi={abilitiesApi}
+                  itemMeta={(item) => (item.archetypes || []).join(', ')}
+                  {...attach('abilities', 'ability_id', 'ability')}
+                />
+              </div>
             </div>
-            <Field label="Примітки">
-              <input className={inputClass} value={form.notes} onChange={setText('notes')} />
-            </Field>
-            <Field label="Опис">
-              <textarea className={`${inputClass} resize-y`} rows={3} value={form.description} onChange={setText('description')} />
-            </Field>
+
             {error && <p className="text-sm text-danger">{error}</p>}
-            <Button onClick={handleAdd} disabled={saving}>{saving ? 'Додавання...' : 'Додати в бій'}</Button>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Button onClick={() => handleAdd('temp')} disabled={!!saving} className="sm:flex-1">
+                {saving === 'temp' ? 'Додавання...' : 'Додати в бій'}
+              </Button>
+              <Button variant="ghost" onClick={() => handleAdd('npc')} disabled={!!saving}>
+                {saving === 'npc' ? 'Збереження...' : 'Зберегти як НІПа й додати'}
+              </Button>
+              <Button variant="ghost" onClick={() => handleAdd('creature')} disabled={!!saving}>
+                {saving === 'creature' ? 'Збереження...' : 'Зберегти в бестіарій й додати'}
+              </Button>
+            </div>
+            <p className="-mt-2 text-xs text-text-dim">
+              «Додати в бій» створює істоту лише для цього бою — після видалення з бою вона зникне.
+            </p>
           </>
         )}
       </div>

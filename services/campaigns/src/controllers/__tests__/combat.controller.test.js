@@ -307,9 +307,9 @@ describe('CombatController.addCombatant', () => {
       expect(CampaignModel.findCompendiumEntry).toHaveBeenCalledWith('e1', 'gm-1', false);
       // body=3 -> 15 health dice (HEALTH_DICE_COUNT_BY_BODY), health_die=d8 -> avg 4.5 -> maxHealth=68
       expect(CombatantModel.addMany).toHaveBeenCalledWith('s1', [
-        { compendium_entry_id: 'e1', name: 'Goblin 1', passive_defense: 0, active_defense: 15, health: 68, max_health: 68, temp_hp: 0, initiative: 5 },
-        { compendium_entry_id: 'e1', name: 'Goblin 2', passive_defense: 0, active_defense: 15, health: 68, max_health: 68, temp_hp: 0, initiative: 5 },
-        { compendium_entry_id: 'e1', name: 'Goblin 3', passive_defense: 0, active_defense: 15, health: 68, max_health: 68, temp_hp: 0, initiative: 5 },
+        { compendium_entry_id: 'e1', name: 'Goblin 1', passive_defense: 0, active_defense: 15, health: 68, max_health: 68, temp_hp: 0, initiative: 5, notes: null, description: null },
+        { compendium_entry_id: 'e1', name: 'Goblin 2', passive_defense: 0, active_defense: 15, health: 68, max_health: 68, temp_hp: 0, initiative: 5, notes: null, description: null },
+        { compendium_entry_id: 'e1', name: 'Goblin 3', passive_defense: 0, active_defense: 15, health: 68, max_health: 68, temp_hp: 0, initiative: 5, notes: null, description: null },
       ]);
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.json).toHaveBeenCalledWith({

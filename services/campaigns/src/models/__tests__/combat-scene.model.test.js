@@ -99,15 +99,15 @@ describe('CombatSceneModel.advanceRound', () => {
 
 describe('CombatSceneModel.remove', () => {
   it('deletes the scene scoped by campaign_id and returns true when removed', async () => {
-    pool.query.mockResolvedValueOnce({ rowCount: 1 });
+    pool.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount: 1 });
     expect(await CombatSceneModel.remove('s1', 'c1')).toBe(true);
-    const [sql, params] = pool.query.mock.calls[0];
+    const [sql, params] = pool.query.mock.calls[1];
     expect(sql).toMatch(/WHERE id = \$1 AND campaign_id = \$2/);
     expect(params).toEqual(['s1', 'c1']);
   });
 
   it('returns false when nothing matched', async () => {
-    pool.query.mockResolvedValueOnce({ rowCount: 0 });
+    pool.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rowCount: 0 });
     expect(await CombatSceneModel.remove('s1', 'other-campaign')).toBe(false);
   });
 });

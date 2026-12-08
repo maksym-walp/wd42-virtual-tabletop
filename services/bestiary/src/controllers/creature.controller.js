@@ -39,6 +39,8 @@ function parseBody(body) {
       imageCrop: body.image_crop ?? null,
       healthDieOverride: body.health_die_override ?? null,
       isPublic: body.is_public ?? false,
+      // Тимчасова істота зі сцени бою: не показується в бестіарії (міграція 138).
+      isTemporary: body.is_temporary === true,
       attributes,
     },
   };
@@ -52,7 +54,7 @@ function isReadable(creature, user) {
 // іншому деплої (види, раси, народи, календарі), не мають сенсу — скидаємо їх у
 // null (id у файлі належать конкретній базі); зображення не імпортується;
 // власник — той, хто імпортує. Усі записи валідуються до першої вставки.
-const IMPORT_RESET = { species_id: null, subspecies_id: null, race_id: null, people_id: null, image_url: null, image_crop: null };
+const IMPORT_RESET = { species_id: null, subspecies_id: null, race_id: null, people_id: null, image_url: null, image_crop: null, is_temporary: false };
 
 function parseImportRecords(records) {
   if (!Array.isArray(records) || !records.length) return { error: 'Очікується непорожній масив обʼєктів' };

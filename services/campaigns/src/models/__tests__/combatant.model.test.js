@@ -142,7 +142,7 @@ describe('CombatantModel.isOwnedByUser', () => {
 
 describe('CombatantModel.remove', () => {
   it('deletes scoped through combat_scenes by campaign_id', async () => {
-    pool.query.mockResolvedValueOnce({ rowCount: 1 });
+    pool.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ compendium_entry_id: null }] });
     expect(await CombatantModel.remove('cb1', 'c1')).toBe(true);
     const [sql, params] = pool.query.mock.calls[0];
     expect(sql).toMatch(/USING campaigns\.combat_scenes s/);
@@ -151,7 +151,7 @@ describe('CombatantModel.remove', () => {
   });
 
   it('returns false when nothing matched', async () => {
-    pool.query.mockResolvedValueOnce({ rowCount: 0 });
+    pool.query.mockResolvedValueOnce({ rowCount: 0, rows: [] });
     expect(await CombatantModel.remove('cb1', 'other-campaign')).toBe(false);
   });
 });

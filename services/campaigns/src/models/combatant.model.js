@@ -140,13 +140,28 @@ const CombatantModel = {
   },
 
   async remove(id, campaignId) {
-    const { rowCount } = await pool.query(
+    const { rows, rowCount } = await pool.query(
       `DELETE FROM campaigns.combatants c
        USING campaigns.combat_scenes s
-       WHERE c.id = $1 AND c.combat_scene_id = s.id AND s.campaign_id = $2`,
+       WHERE c.id = $1 AND c.combat_scene_id = s.id AND s.campaign_id = $2
+       RETURNING c.compendium_entry_id`,
       [id, campaignId]
     );
+    await CombatantModel.purgeTemporaryCreatures((rows || []).map((r) => r.compendium_entry_id));
     return rowCount > 0;
+  },
+
+  // Істоти, зібрані вручну для сцени й не збережені в бестіарій (is_temporary,
+  // міграція 138), живуть лише поки є комбатант, що на них посилається.
+  async purgeTemporaryCreatures(entryIds) {
+    const ids = [...new Set((entryIds || []).filter(Boolean))];
+    if (!ids.length) return;
+    await pool.query(
+      `DELETE FROM bestiary.creatures cr
+       WHERE cr.is_temporary AND cr.id = ANY($1::uuid[])
+         AND NOT EXISTS (SELECT 1 FROM campaigns.combatants c WHERE c.compendium_entry_id = cr.id)`,
+      [ids]
+    ).catch(() => {});
   },
 
   // Хто діє наступним: найвища ініціатива серед тих, хто ще не походив

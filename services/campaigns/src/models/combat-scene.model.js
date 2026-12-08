@@ -88,10 +88,17 @@ const CombatSceneModel = {
 
   // combatants cascade-delete with the scene (FK ON DELETE CASCADE).
   async remove(id, campaignId) {
+    const { rows: entries } = await pool.query(
+      `SELECT c.compendium_entry_id FROM campaigns.combatants c
+       JOIN campaigns.combat_scenes s ON s.id = c.combat_scene_id
+       WHERE s.id = $1 AND s.campaign_id = $2 AND c.compendium_entry_id IS NOT NULL`,
+      [id, campaignId]
+    );
     const { rowCount } = await pool.query(
       `DELETE FROM campaigns.combat_scenes WHERE id = $1 AND campaign_id = $2`,
       [id, campaignId]
     );
+    if (rowCount > 0) await require('./combatant.model').purgeTemporaryCreatures((entries || []).map((r) => r.compendium_entry_id));
     return rowCount > 0;
   },
 };

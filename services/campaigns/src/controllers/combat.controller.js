@@ -131,16 +131,22 @@ const CombatController = {
       if (!entry) return res.status(404).json({ message: 'Запис компендіуму не знайдено' });
 
       const quantity = Math.min(Math.max(parseInt(req.body.quantity, 10) || 1, 1), MAX_COMPENDIUM_QUANTITY);
-      const { maxHealth, activeDefense, initiative } = deriveCombatStats(entry);
+      const derived = deriveCombatStats(entry);
+      // Необовʼязкові ручні значення з форми «Новий NPC» перекривають розраховані.
+      const num = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null && v !== undefined ? Math.trunc(Number(v)) : null);
+      const maxHealth = num(req.body.max_health) ?? num(req.body.health) ?? derived.maxHealth;
+      const health = Math.min(num(req.body.health) ?? maxHealth, maxHealth);
       const combatantsData = Array.from({ length: quantity }, (_, i) => ({
         compendium_entry_id: entry.id,
         name: quantity === 1 ? entry.name : `${entry.name} ${i + 1}`,
-        passive_defense: 0,
-        active_defense: activeDefense,
-        health: maxHealth,
+        passive_defense: Math.max(num(req.body.passive_defense) ?? 0, 0),
+        active_defense: derived.activeDefense,
+        health,
         max_health: maxHealth,
         temp_hp: 0,
-        initiative,
+        initiative: derived.initiative,
+        notes: req.body.notes || null,
+        description: req.body.description || null,
       }));
 
       const combatants = await CombatantModel.addMany(scene.id, combatantsData);

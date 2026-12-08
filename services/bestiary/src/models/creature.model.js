@@ -29,13 +29,13 @@ const CreatureModel = {
     const placeholders = COLUMNS.map((_, i) => `$${i + 2}`).join(', ');
     const { rows } = await pool.query(
       `WITH inserted AS (
-         INSERT INTO bestiary.creatures (created_by, ${COLUMNS.join(', ')}, image_crop)
-         VALUES ($1, ${placeholders}, $${COLUMNS.length + 2}::jsonb)
+         INSERT INTO bestiary.creatures (created_by, ${COLUMNS.join(', ')}, image_crop, is_temporary)
+         VALUES ($1, ${placeholders}, $${COLUMNS.length + 2}::jsonb, $${COLUMNS.length + 3})
          RETURNING *
        )
        SELECT c.*, ${HEALTH_DIE_SELECT}
        FROM inserted c${HEALTH_DIE_JOIN}`,
-      [createdBy, ...values(fields)]
+      [createdBy, ...values(fields), fields.isTemporary === true]
     );
     return rows[0];
   },
@@ -57,6 +57,7 @@ const CreatureModel = {
       `SELECT c.*, (c.created_by = $1) AS is_owner, ${HEALTH_DIE_SELECT}
        FROM bestiary.creatures c${HEALTH_DIE_JOIN}
        WHERE ($2::bool OR c.created_by = $1 OR c.is_public = true)
+         AND NOT c.is_temporary
        ORDER BY c.name ASC`,
       [userId, isAdmin]
     );

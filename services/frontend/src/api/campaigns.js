@@ -181,9 +181,11 @@ const campaignApi = {
   // (e.g. 3 Goblins) — the backend computes each row's starting health/
   // active_defense/initiative from the entry's attributes, so no stats are
   // sent here, just which entry and how many.
-  async addCombatantsFromCompendium(id, sceneId, { compendium_entry_id, quantity }) {
+  // extra — необовʼязкові ручні значення (health, max_health, passive_defense,
+  // notes, description), що перекривають розраховані з атрибутів.
+  async addCombatantsFromCompendium(id, sceneId, { compendium_entry_id, quantity, ...extra }) {
     const { data } = await api.post(`${BASE}/${id}/combat/scenes/${sceneId}/combatants`, {
-      compendium_entry_id, quantity,
+      compendium_entry_id, quantity, ...extra,
     });
     return data.combatants;
   },

@@ -31,7 +31,7 @@ describe('CreatureModel.create', () => {
     expect(sql).toMatch(/INSERT INTO bestiary\.creatures \(created_by, name, species_id/);
     expect(sql).toMatch(/\$17::jsonb/);
     expect(params).toEqual(['u1', 'Wolf', 's1', null, null, null, null, 'woods', null,
-      3, 4, 2, 5, 1, 'd10', true, null]);
+      3, 4, 2, 5, 1, 'd10', true, null, false]);
   });
 });
 
