@@ -6,11 +6,10 @@ import useSvgPanZoom from '../hooks/useSvgPanZoom';
 import {
   computeLayoutFor, DEFAULT_TREE_SETTINGS, straightEdgePath, computeFitTransform, ancestorClosure,
 } from '../utils/skillTreeLayout';
-import SidePanel, { useSidePanelShift } from './ui/SidePanel';
+import Sheet from './ui/Sheet';
 import SkillTreeBackdrop from './SkillTreeBackdrop';
-import SmartTextReader from './SmartTextReader';
-import { NodeGainsSummary, GrantList, nodeSpellAccessLines } from './NodeGrants';
-import { NodeModifierList } from './NodeModifiersPicker';
+import { NodeGainsSummary } from './NodeGrants';
+import OpenedNodesList, { NodeDetails } from './OpenedNodesList';
 
 const TREE_NODE_R = 22;
 const TREE_ARROW_GAP = 5;
@@ -41,7 +40,6 @@ export default function DevelopmentTree({
   const [hoverLabel, setHoverLabel] = useState(null);
   const panZoom = useSvgPanZoom({ initial: { x: 80, y: 80, k: 0.85 }, maxK: 3 });
   const { transform, setTransform } = panZoom;
-  useSidePanelShift(!!selectedNode, setTransform);
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState('');
   const svgRef = useRef(null);
@@ -104,6 +102,16 @@ export default function DevelopmentTree({
 
   const rootNodeIds = new Set(nodes.filter((n) => n.is_root).map((n) => n.id));
   const unlockedIds = new Set([...(tree || []).map((t) => t.node_id), ...rootNodeIds]);
+
+  // Відкриті вузли для списку збоку: спершу корені, далі за порядком відкриття.
+  const openedNodes = useMemo(() => {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const roots = nodes.filter((n) => n.is_root);
+    const rest = (tree || [])
+      .map((t) => byId.get(t.node_id))
+      .filter((n, i, arr) => n && !n.is_root && arr.indexOf(n) === i);
+    return [...roots, ...rest];
+  }, [nodes, tree]);
 
   const remaining = experiencePoints;
 
@@ -206,8 +214,8 @@ export default function DevelopmentTree({
 
       {/* Полотно + бічна панель вузла: панель відкривається колонкою, а дерево
           стискається й зсувається, а не ховається під вікном. */}
-      <div className="flex h-[520px] overflow-hidden rounded-lg border border-border bg-surface">
-      <div className="relative min-w-0 flex-1 overflow-hidden">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="relative aspect-square w-full max-w-[85vh] overflow-hidden rounded-lg border border-border bg-surface">
         <button
           type="button"
           onClick={handleFitView}
@@ -318,7 +326,12 @@ export default function DevelopmentTree({
             Дерево розвитку ще порожнє
           </div>
         )}
+      </div>
 
+      <div className="relative">
+        <div className="flex max-h-[28rem] flex-col lg:absolute lg:inset-0 lg:max-h-none">
+          <OpenedNodesList nodes={openedNodes} catalog={catalog} />
+        </div>
       </div>
 
       {selectedNode && (
@@ -384,16 +397,11 @@ function TreeNodePanel({ node, nodes, edges, unlocked, canUnlock, is_owner, is_g
     .map((e) => ({ node: nodes.find((n) => n.id === e.source_id), type: e.edge_type }))
     .filter((x) => x.node);
 
-  const grants = node.grants || [];
-  const grantedItems = grants.filter((g) => g.mode === 'grant');
-  const unlockItems = grants.filter((g) => g.mode === 'unlock');
-  const effectLines = node.effect || [];
-  const modifiers = node.modifiers || [];
   const narrativeLines = node.narrative_condition || [];
   const costLabel = `${node.cost} ${node.cost === 1 ? 'пункт' : 'пунктів'} досвіду`;
 
   return (
-    <SidePanel
+    <Sheet
       open
       onClose={onClose}
       title={node.icon ? (
@@ -405,59 +413,7 @@ function TreeNodePanel({ node, nodes, edges, unlocked, canUnlock, is_owner, is_g
         </span>
       ) : node.title}
     >
-      {node.is_root && <span className="mb-2 block text-xs text-gold">★ Кореневий вузол</span>}
-
-      {node.description && <SmartTextReader text={node.description} className="mb-1 text-sm leading-relaxed text-text-muted" />}
-
-      {effectLines.length > 0 && (
-        <div className="mt-2 rounded-md border border-border bg-bg p-3">
-          <p className="mb-1 text-xs uppercase tracking-wide text-text-dim">Ефект</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sm leading-relaxed text-text-muted">
-            {effectLines.map((line, i) => <li key={i}>{line}</li>)}
-          </ul>
-        </div>
-      )}
-
-      {modifiers.length > 0 && (
-        <div className="mt-2 rounded-md border border-accent/30 bg-accent/5 p-3">
-          <p className="mb-1 text-xs uppercase tracking-wide text-text-dim">Модифікатори кидків</p>
-          <div className="text-sm leading-relaxed text-text-muted">
-            <NodeModifierList modifiers={modifiers} />
-          </div>
-        </div>
-      )}
-
-      {grantedItems.length > 0 && (
-        <div className="mt-2 rounded-md border border-sage/30 bg-sage/5 p-3">
-          <p className="mb-1 text-xs uppercase tracking-wide text-text-dim">Додає автоматично</p>
-          <GrantList grants={grantedItems} catalog={catalog} />
-        </div>
-      )}
-
-      {unlockItems.length > 0 && (
-        <div className="mt-2 rounded-md border border-border bg-bg p-3">
-          <p className="mb-1 text-xs uppercase tracking-wide text-text-dim">Робить доступним</p>
-          <GrantList grants={unlockItems} catalog={catalog} />
-        </div>
-      )}
-
-      {nodeSpellAccessLines(node, catalog).length > 0 && (
-        <div className="mt-2 rounded-md border border-border bg-bg p-3">
-          <p className="mb-1 text-xs uppercase tracking-wide text-text-dim">Відкриває магію</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sm leading-relaxed text-text-muted">
-            {nodeSpellAccessLines(node, catalog).map((line) => <li key={line}>{line}</li>)}
-          </ul>
-        </div>
-      )}
-
-      {narrativeLines.length > 0 && (
-        <div className="mt-2 rounded-md border border-accent/30 bg-bg p-3">
-          <p className="mb-1 text-xs uppercase tracking-wide text-text-dim">Наративна умова</p>
-          <ul className="list-disc space-y-0.5 pl-4 text-sm leading-relaxed text-text-muted">
-            {narrativeLines.map((line, i) => <li key={i}>{line}</li>)}
-          </ul>
-        </div>
-      )}
+      <NodeDetails node={node} catalog={catalog} />
 
       {prereqs.length > 0 && (
         <div className="mt-2 rounded-md border border-border bg-bg p-3">
@@ -526,6 +482,6 @@ function TreeNodePanel({ node, nodes, edges, unlocked, canUnlock, is_owner, is_g
           </button>
         </div>
       )}
-    </SidePanel>
+    </Sheet>
   );
 }
