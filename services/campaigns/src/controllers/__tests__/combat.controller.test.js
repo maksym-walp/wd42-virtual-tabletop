@@ -632,13 +632,30 @@ describe('CombatController.nextRound', () => {
     CampaignModel.findById.mockResolvedValue({ id: 'c1', gm_id: 'gm-1' });
     CombatSceneModel.findCurrentByCampaign.mockResolvedValue({ id: 's1', round_number: 1 });
     CombatSceneModel.advanceRound.mockResolvedValue({ id: 's1', round_number: 2 });
+    CombatantModel.findNextToAct.mockResolvedValue(null);
     const req = mockReq({ params: { id: 'c1' }, user: { sub: 'gm-1' } });
     const res = mockRes();
 
     await CombatController.nextRound(req, res);
 
     expect(CombatSceneModel.advanceRound).toHaveBeenCalledWith('s1', 'c1');
-    expect(res.json).toHaveBeenCalledWith({ scene: { id: 's1', round_number: 2 } });
+    expect(res.json).toHaveBeenCalledWith({ scene: { id: 's1', round_number: 2, current_combatant_id: null }, combatant: null });
+  });
+
+  it('gives the turn to the first in initiative right away', async () => {
+    CampaignModel.findById.mockResolvedValue({ id: 'c1', gm_id: 'gm-1' });
+    CombatSceneModel.findCurrentByCampaign.mockResolvedValue({ id: 's1', round_number: 1, current_combatant_id: null });
+    CombatSceneModel.advanceRound.mockResolvedValue({ id: 's1', round_number: 2 });
+    CombatantModel.findNextToAct.mockResolvedValue({ id: 'm1' });
+    CombatantModel.markActed.mockResolvedValue({ id: 'm1' });
+    const res = mockRes();
+
+    await CombatController.nextRound(mockReq({ params: { id: 'c1' }, user: { sub: 'gm-1' } }), res);
+
+    expect(CombatSceneModel.setCurrent).toHaveBeenCalledWith('s1', 'm1');
+    expect(res.json).toHaveBeenCalledWith({
+      scene: { id: 's1', round_number: 2, current_combatant_id: 'm1' }, combatant: { id: 'm1' },
+    });
   });
 });
 
@@ -913,27 +930,27 @@ describe('CombatController.attack', () => {
 
   it('rolls the reserved reaction into the active defense before comparing', async () => {
     arrange({ targetOver: { reaction_reserved: true, active_defense: 0, passive_defense: 12 } });
-    CombatantModel.applyDodge.mockResolvedValue({});
+    CombatantModel.consumeReaction.mockResolvedValue({ id: 'cb2' });
     const res = mockRes();
     await CombatController.attack(mockReq({
       params: { id: 'c1' }, user: { sub: 'gm-1' },
       body: body({ hit: { total: 18, natural: 11 }, dodge: { total: 5 } }),
     }), res);
 
-    expect(CombatantModel.applyDodge).toHaveBeenCalledWith('cb2', 5);
+    expect(CombatantModel.consumeReaction).toHaveBeenCalledWith('cb2', 5);
     // Захист став 12 + 5 = 17, тож 18 ледве влучає зі зношуванням 1.
     expect(res.json.mock.calls[0][0].outcome).toMatchObject({ total_defense: 17, hit: true, wear: 1 });
   });
 
-  it('ignores a dodge from a target that did not reserve a reaction', async () => {
+  it('ignores a dodge from a target that may not react', async () => {
     arrange({ targetOver: { reaction_reserved: false, active_defense: 0 } });
+    CombatantModel.consumeReaction.mockResolvedValue(null);
     const res = mockRes();
     await CombatController.attack(mockReq({
       params: { id: 'c1' }, user: { sub: 'gm-1' },
       body: body({ hit: { total: 18, natural: 11 }, dodge: { total: 5 } }),
     }), res);
 
-    expect(CombatantModel.applyDodge).not.toHaveBeenCalled();
     expect(res.json.mock.calls[0][0].outcome).toMatchObject({ total_defense: 12 });
   });
 
@@ -942,7 +959,7 @@ describe('CombatController.attack', () => {
     const res = mockRes();
     await CombatController.attack(mockReq({ params: { id: 'c1' }, user: { sub: 'gm-1' }, body: body() }), res);
 
-    expect(CombatantModel.spendAction).toHaveBeenCalledWith('cb1', 'attack');
+    expect(CombatantModel.spendAction).toHaveBeenCalledWith('cb1', 'attack', 1);
     const [sceneId, entry] = CombatLogModel.add.mock.calls[0];
     expect(sceneId).toBe('s1');
     expect(entry).toMatchObject({ kind: 'attack', round_number: 3, is_gm_only: false });
@@ -1095,7 +1112,7 @@ describe('CombatController.cast', () => {
     expect(perTarget[1].outcome.hit).toBe(false);
     expect(CombatLogModel.add).toHaveBeenCalledTimes(2);
     expect(CombatantModel.spendAction).toHaveBeenCalledTimes(1);
-    expect(CombatantModel.spendAction).toHaveBeenCalledWith('cb1', 'cast');
+    expect(CombatantModel.spendAction).toHaveBeenCalledWith('cb1', 'cast', 1);
   });
 
   it('keeps a log entry GM-only when either the caster or that target is hidden', async () => {
@@ -1126,5 +1143,83 @@ describe('CombatController.cast', () => {
     }), res);
     expect(res.status).toHaveBeenCalledWith(400);
     expect(CharacterSheetClient.spendMagic).not.toHaveBeenCalled();
+  });
+});
+
+describe('CombatController turn flow, dying and heroics', () => {
+  const GM = { id: 'c1', gm_id: 'gm-1' };
+  const scene = { id: 's1', round_number: 2, current_combatant_id: 'cb1' };
+  const hero = { id: 'cb1', name: 'Hero', combat_scene_id: 's1', character_id: 'ch1' };
+  const fallen = { id: 'cb2', name: 'Fallen', combat_scene_id: 's1', character_id: 'ch2' };
+  const gmReq = (body) => mockReq({ params: { id: 'c1' }, user: { sub: 'gm-1' }, body });
+
+  function arrange({ heroOver = {}, fallenOver = {} } = {}) {
+    const rows = { cb1: { ...hero, ...heroOver }, cb2: { ...fallen, ...fallenOver } };
+    CampaignModel.findById.mockResolvedValue(GM);
+    CombatSceneModel.findCurrentByCampaign.mockResolvedValue(scene);
+    CombatantModel.findInCampaign.mockImplementation(async (id) => rows[id] ?? null);
+  }
+
+  it('refuses to end a turn that is not the combatant\'s', async () => {
+    arrange();
+    const res = mockRes();
+    await CombatController.endTurn(gmReq({ combatant_id: 'cb2' }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+  });
+
+  it('passes the turn and remembers whose it is', async () => {
+    arrange();
+    CombatantModel.findNextToAct.mockResolvedValue({ id: 'cb2' });
+    CombatantModel.markActed.mockResolvedValue({ id: 'cb2' });
+    await CombatController.endTurn(gmReq({ combatant_id: 'cb1' }), mockRes());
+    expect(CombatSceneModel.setCurrent).toHaveBeenCalledWith('s1', 'cb2');
+  });
+
+  it('drops a hero back after their heroism turn', async () => {
+    arrange({ heroOver: { heroism_active: true } });
+    CombatantModel.findNextToAct.mockResolvedValue(null);
+    await CombatController.endTurn(gmReq({ combatant_id: 'cb1' }), mockRes());
+    expect(CharacterSheetClient.endHeroism).toHaveBeenCalledWith(undefined, 'ch1');
+    expect(CombatantModel.update).toHaveBeenCalledWith('cb1', 'c1', { heroism_active: false });
+  });
+
+  it('spends a heroic action instead of a normal one', async () => {
+    arrange();
+    await CombatController.action(gmReq({ combatant_id: 'cb1', type: 'move', heroic: true }), mockRes());
+    expect(CharacterSheetClient.spendHeroic).toHaveBeenCalledWith(undefined, 'ch1');
+    expect(CombatantModel.spendAction).toHaveBeenCalledWith('cb1', 'move', 0);
+  });
+
+  it('answers 409 when the reaction is not available', async () => {
+    arrange();
+    CombatantModel.consumeReaction.mockResolvedValue(null);
+    const res = mockRes();
+    await CombatController.reaction(gmReq({ combatant_id: 'cb1', active_defense: 4 }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(CombatLogModel.add).not.toHaveBeenCalled();
+  });
+
+  it('helps an unconscious ally once per round', async () => {
+    arrange({ fallenOver: { assisted_round: 2 } });
+    const res = mockRes();
+    await CombatController.assist(gmReq({ helper_id: 'cb1', target_id: 'cb2' }), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(CharacterSheetClient.deathAssist).not.toHaveBeenCalled();
+  });
+
+  it('wakes the ally and spends the helper\'s action', async () => {
+    arrange();
+    CharacterSheetClient.deathAssist.mockResolvedValue({ result: { death_scale: 3, awake: true, current_hp: 1 } });
+    await CombatController.assist(gmReq({ helper_id: 'cb1', target_id: 'cb2' }), mockRes());
+    expect(CombatantModel.update).toHaveBeenCalledWith('cb2', 'c1', { assisted_round: 2, health: 1 });
+    expect(CombatantModel.spendAction).toHaveBeenCalledWith('cb1', 'help', 1);
+  });
+
+  it('ignores damage against a hero during heroism', async () => {
+    arrange({ fallenOver: { heroism_active: true, passive_defense: 0, active_defense: 0 } });
+    await CombatController.attack(gmReq({
+      attacker_id: 'cb1', target_id: 'cb2', hit: { total: 15, natural: 10 }, damage: { total: 9 },
+    }), mockRes());
+    expect(CharacterSheetClient.applyDamage).not.toHaveBeenCalled();
   });
 });

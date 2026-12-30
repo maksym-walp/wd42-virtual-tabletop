@@ -8,6 +8,8 @@ const STATE_FIELDS = [
   'conditions', 'death_scale', 'current_hp', 'temp_hp', 'current_magic', 'heroic_actions_used',
   'rest_timer_hours', 'timer_checks_done', 'timer_checks_passed', 'last_rest',
   'potion_habit_rank', 'potion_habituated', 'potion_excess_portions',
+  'death_heroism_used', 'luck_current', 'inspiration_used',
+  'combat_inspiration_die', 'narrative_inspiration_die', 'game_inspiration_die',
 ];
 const JSON_FIELDS = new Set(['conditions', 'last_rest']);
 

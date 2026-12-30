@@ -13,6 +13,7 @@ const SKILL_KEYS = [
 const AGILITY_SKILLS = ['evasion', 'acrobatics', 'stealth', 'sleight_of_hand'];
 const PHYSIQUE_SKILLS = ['strength', 'immunity', 'magic_sense', 'endurance'];
 const WISDOM_SKILLS = ['intuition', 'spellcasting', 'cleverness', 'perception'];
+const CHARISMA_SKILLS = ['will', 'deception', 'artistry', 'persuasion'];
 
 // Рівень Тілобудови → кількість кубиків здоровʼя.
 // Рівні 7–8 дають лише навички 16+ (їх призначає тільки майстер).
@@ -125,7 +126,7 @@ function baseMaxMagic(archetype, skills) {
 const heroicTotal = (skills) => HEROIC_COUNT[characteristicLevel(skills, WISDOM_SKILLS)] ?? 0;
 
 module.exports = {
-  SKILL_KEYS, AGILITY_SKILLS, PHYSIQUE_SKILLS, WISDOM_SKILLS,
+  SKILL_KEYS, AGILITY_SKILLS, PHYSIQUE_SKILLS, WISDOM_SKILLS, CHARISMA_SKILLS,
   PHYSIQUE_HEALTH, LEVEL_MIN_VALUE, HEROIC_COUNT, ARTIFACT_SLOTS, INSPIRATION_DIE, AGILITY_INITIATIVE, ARCHETYPES,
   PLAYER_SKILL_MAX, SKILL_MAX,
   valueToLevel, skillDie, lowerRank, raiseRank, skillValues, characteristicLevel,

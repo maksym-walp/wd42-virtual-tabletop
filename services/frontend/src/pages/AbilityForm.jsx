@@ -26,13 +26,18 @@ import {
 } from '../utils/componentRows';
 import useEntryForms from '../hooks/useEntryForms';
 
+import { MANEUVER_CHECKS } from '../constants/maneuvers';
+import { SKILL_TARGETS } from '../constants/nodeModifiers';
+import { DAMAGE_DICE, MAX_DAMAGE_DICE_COUNT } from '../constants/spellbook';
+
 const ARCHETYPE_KEYS = ['fighter', 'spellcaster', 'rogue'];
 const domain = COLLECTION_DOMAINS.abilities;
 
 const EMPTY = {
   // За замовчуванням вміння доступне всім трьом архетипам — зняти зайві простіше, ніж обрати з нуля.
   name: '', archetypes: [...ARCHETYPE_KEYS], mechanical_desc: '', narrative_desc: '', is_public: true, is_canonical: true,
-  is_maneuver: false, duration_value: '', duration_unit: 'instant', components: [],
+  is_maneuver: false, maneuver_skill: '', maneuver_check: 'none', resist_skill: '',
+  action_cost: 1, damage_die: '', damage_dice_count: 1, duration_value: '', duration_unit: 'instant', components: [],
   lore_creator: '', lore_creator_npc_id: null,
   prerequisite_node_ids: [], prerequisite_logic: 'or',
   image_url: '', image_crop: null,
@@ -53,6 +58,9 @@ function formToState(src) {
     duration_value: src.duration_value ?? '',
     duration_unit: src.duration_unit || 'instant',
     components: componentsToState(src.components),
+    action_cost: src.action_cost ?? 1,
+    damage_die: src.damage_die || '',
+    damage_dice_count: src.damage_dice_count ?? 1,
   };
 }
 
@@ -120,6 +128,12 @@ export default function AbilityForm() {
           name: a.name, archetypes: a.archetypes || [],
           mechanical_desc: a.mechanical_desc || '', narrative_desc: a.narrative_desc || '', is_public: a.is_public,
           is_maneuver: a.is_maneuver || false,
+          maneuver_skill: a.maneuver_skill || '',
+          maneuver_check: a.maneuver_check || 'none',
+          resist_skill: a.resist_skill || '',
+          action_cost: a.action_cost ?? 1,
+          damage_die: a.damage_die || '',
+          damage_dice_count: a.damage_dice_count ?? 1,
           duration_value: a.duration_value ?? '',
           duration_unit: a.duration_unit || 'instant',
           components: componentsToState(a.components),
@@ -231,6 +245,29 @@ export default function AbilityForm() {
   // (активна вкладка), раз на колонку в десктопній сітці.
   const renderFormFields = (entry, patch) => (
     <>
+      {form.is_maneuver && (
+        <div className="mb-4 flex flex-wrap gap-3">
+          <Field label="Вартість у діях">
+            <select className={inputClass} value={entry.action_cost ?? 1} onChange={(e) => patch({ action_cost: Number(e.target.value) })}>
+              {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </Field>
+          <Field label="Кубик шкоди">
+            <select className={inputClass} value={entry.damage_die ?? ''} onChange={(e) => patch({ damage_die: e.target.value })}>
+              <option value="">Без шкоди</option>
+              {DAMAGE_DICE.map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+          </Field>
+          {entry.damage_die && (
+            <Field label="Кількість кубиків">
+              <input
+                type="number" min={1} max={MAX_DAMAGE_DICE_COUNT} className={inputClass} value={entry.damage_dice_count ?? 1}
+                onChange={(e) => patch({ damage_dice_count: Number(e.target.value) || 1 })}
+              />
+            </Field>
+          )}
+        </div>
+      )}
       <Field label="Тривалість" className="mb-4">
         <div className="flex gap-2">
           {entry.duration_unit !== 'instant' && entry.duration_unit !== 'permanent' && (
@@ -320,6 +357,32 @@ export default function AbilityForm() {
             />
             Може бути використано як маневр (дія в бою)
           </label>
+
+          {form.is_maneuver && (
+            <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Field label="Спосіб перевірки">
+                <select className={inputClass} value={form.maneuver_check} onChange={set('maneuver_check')}>
+                  {MANEUVER_CHECKS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+                </select>
+              </Field>
+              {form.maneuver_check !== 'none' && (
+                <Field label="Навичка виконавця">
+                  <select className={inputClass} value={form.maneuver_skill} onChange={set('maneuver_skill')} required>
+                    <option value="">— оберіть —</option>
+                    {SKILL_TARGETS.map((s) => <option key={s.key} value={s.key}>{s.group} · {s.label}</option>)}
+                  </select>
+                </Field>
+              )}
+              {['resist', 'contest'].includes(form.maneuver_check) && (
+                <Field label="Навичка цілі">
+                  <select className={inputClass} value={form.resist_skill} onChange={set('resist_skill')} required>
+                    <option value="">— оберіть —</option>
+                    {SKILL_TARGETS.map((s) => <option key={s.key} value={s.key}>{s.group} · {s.label}</option>)}
+                  </select>
+                </Field>
+              )}
+            </div>
+          )}
 
           <ImageUploadField
             value={form.image_url}

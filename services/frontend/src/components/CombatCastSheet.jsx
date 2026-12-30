@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import campaignApi from '../api/campaigns';
 import { combatantProfile } from '../utils/combatantProfile';
+import { canReact, combatEffects, heroicAvailable, isDown } from '../utils/combatState';
+import useRollDecision from './combat/useRollDecision';
 import { buildRollFormula, mergeRollModes } from '../utils/rollProfile';
 import { repeatCastDisadvantage } from '../utils/actionRepeat';
 import { spellTiers, spellWithForm } from '../constants/spellbook';
@@ -29,7 +31,9 @@ const formKeyOfTier = (t) => (t === 'full' ? 'main' : t);
 
 const TIER_LABELS = { primitive: 'Обмежена', full: 'Повноцінна', perfected: 'Довершена' };
 
-export default function CombatCastSheet({ caster, targets, campaignId, sheet, onClose, onDone }) {
+export default function CombatCastSheet({
+  caster, targets, campaignId, sheet, effectsById = {}, round, isGm, onClose, onDone,
+}) {
   const { roll: rollDice, rolling } = useDice();
   const [spellId, setSpellId] = useState('');
   const [tier, setTier] = useState('full');
@@ -38,6 +42,9 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
   const [results, setResults] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [heroic, setHeroic] = useState(false);
+  const [dodgeOn, setDodgeOn] = useState(true);
+  const decision = useRollDecision({ campaignId, combatant: caster, sheet });
 
   const gmGranted = (row) => !!row.gm_granted;
   const accessFor = (row) => (gmGranted(row) ? { met: true, allowedForms: null } : spellAccessFor(row, sheet?.spell_access));
@@ -76,7 +83,16 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
     prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
   ));
 
-  const canCast = !!row && targetIds.length > 0 && (tiers.length === 0 || allowedTiers.includes(tier)) && !busy && !rolling;
+  const sheetOf = (t) => (t?.character_id ? effectsById[t.character_id] : null);
+  const chosen = targets.filter((t) => targetIds.includes(t.id));
+  const anyMayDodge = chosen.some((t) => canReact(t, sheetOf(t), round));
+  // Вартість у діях — із заклинання (1–3); героїчна дія звичайних не списує.
+  const cost = Math.min(Math.max(Number(row?.action_time) || 1, 1), 3);
+  const left = (combatEffects(caster, sheet)?.actions_per_turn ?? 3) - (caster.actions_used ?? 0);
+  const overspent = !!row && !heroic && cost > left;
+
+  const canCast = !!row && targetIds.length > 0 && (tiers.length === 0 || allowedTiers.includes(tier)) && !busy && !rolling
+    && (!overspent || isGm);
 
   const handleCast = async () => {
     setError('');
@@ -86,14 +102,17 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
       const factors = [];
       if (!row.mastered) { factors.push('dis'); notes.push('неосвоєне заклинання'); }
       const repeats = (caster.actions_log ?? []).filter((a) => a === 'cast').length;
-      const repeatPenalty = repeatCastDisadvantage(repeats, sheet?.archetype);
+      const repeatPenalty = heroic ? null : repeatCastDisadvantage(repeats, sheet?.archetype);
       if (repeatPenalty) { factors.push(repeatPenalty); notes.push('повторення дії'); }
 
       const skillProfile = await combatantProfile(caster, sheet, skillKey);
       if (skillProfile?.mode && skillProfile.mode !== 'normal') factors.push(skillProfile.mode);
-      const mode = mergeRollModes(factors);
+      // Під час Передсмертного героїзму перевага на все й без штрафів (5.4).
+      if (caster.heroism_active) notes.length = 0;
+      const mode = caster.heroism_active ? 'adv' : mergeRollModes(factors);
       const bonus = skillProfile?.bonus ?? 0;
-      const hitFormula = buildRollFormula({ die: skillProfile?.die ?? null, mode, bonus, withD20: true });
+      const formulaFor = (m) => buildRollFormula({ die: skillProfile?.die ?? null, mode: m, bonus, withD20: true });
+      const hitFormula = formulaFor(mode);
 
       // Кількість кубиків шкоди заклинання — власне поле заклинання
       // (damage_dice_count), не Майстерність кастера: та стосується лише
@@ -104,13 +123,15 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
       const targetPayloads = [];
       for (const targetId of targetIds) {
         const target = targets.find((t) => t.id === targetId);
-        const hitRoll = await rollDice(hitFormula);
-        const d20 = hitRoll?.groups?.find((g) => g.sides === 20);
-        const natural = d20 ? (d20.type === 'dice' ? d20.rolls?.[0] ?? null : d20.dice?.[0]?.kept ?? null) : null;
+        // По непритомному — з перевагою (5.3.4).
+        const down = isDown(target, sheetOf(target)) && !caster.heroism_active;
+        const targetFormula = down ? formulaFor(mergeRollModes([...factors, 'adv'])) : hitFormula;
+        const hit = await decision.ask(await rollDice(targetFormula), target.name);
+        notes.push(...hit.notes.map((n) => `${target.name} — ${n}`));
 
         let dodge = null;
-        if (target?.reaction_reserved) {
-          const dodgeProfile = await combatantProfile(target, null, 'evasion');
+        if (dodgeOn && canReact(target, sheetOf(target), round)) {
+          const dodgeProfile = await combatantProfile(target, sheetOf(target), 'evasion');
           const dodgeFormula = buildRollFormula({ ...dodgeProfile, withD20: false });
           if (dodgeFormula) {
             const dodgeRoll = await rollDice(dodgeFormula);
@@ -126,7 +147,7 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
 
         targetPayloads.push({
           target_id: targetId,
-          hit: { total: hitRoll.total, natural, formula: hitFormula },
+          hit: { total: hit.total, natural: hit.natural, formula: targetFormula },
           dodge,
           damage,
         });
@@ -139,6 +160,8 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
           skill_key: skillKey, energy_cost: form.energy_cost, damage_die: form.damage_die ?? null,
         },
         targets: targetPayloads,
+        heroic,
+        action_cost: cost,
       });
       setResults({ ...payload, hitFormula, damageFormula, mode, notes });
       onDone();
@@ -191,7 +214,8 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
         )}
 
         {row && (
-          <Field label="Цілі" hint="Можна обрати декілька">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-text-dim">Цілі</span>
             <div className="flex flex-col gap-1">
               {targets.filter((t) => t.id !== caster.id).map((t) => (
                 <label key={t.id} className="flex cursor-pointer items-center gap-2 text-sm text-text">
@@ -204,7 +228,8 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
                 </label>
               ))}
             </div>
-          </Field>
+            <span className="text-xs text-text-dim">Можна обрати декілька</span>
+          </div>
         )}
 
         {row && (
@@ -214,6 +239,25 @@ export default function CombatCastSheet({ caster, targets, campaignId, sheet, on
           </p>
         )}
 
+        {anyMayDodge && !results && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-text">
+            <input type="checkbox" checked={dodgeOn} onChange={(e) => setDodgeOn(e.target.checked)} />
+            Цілі ухиляються (хто може реагувати)
+          </label>
+        )}
+        {row && !results && heroicAvailable(sheet) && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-text">
+            <input type="checkbox" checked={heroic} onChange={(e) => setHeroic(e.target.checked)} />
+            Героїчна дія (лишилося {sheet.heroic_left})
+          </label>
+        )}
+        {row && !results && (
+          <p className={`m-0 text-xs ${overspent ? 'font-semibold text-danger' : 'text-text-dim'}`}>
+            Вартість: {heroic ? 'героїчна дія' : `${cost} д.`}{overspent ? ` — дій лишилося ${Math.max(0, left)}` : ''}
+          </p>
+        )}
+
+        {decision.element}
         {error && <p className="text-sm font-semibold text-danger">{error}</p>}
 
         {results ? <CastResult results={results} onClose={onClose} /> : (
@@ -265,7 +309,7 @@ function CastResult({ results, onClose }) {
           </div>
         );
       })}
-      {results.notes?.length > 0 && <p className="text-xs text-text-dim">Перешкода: {results.notes.join(', ')}</p>}
+      {results.notes?.length > 0 && <p className="text-xs text-text-dim">Умови кидка: {results.notes.join(', ')}</p>}
       <Button variant="ghost" onClick={onClose}>Закрити</Button>
     </div>
   );

@@ -196,7 +196,7 @@ const CharacterModel = {
       spell_bonus, temp_hp, defense_bonus, inspiration_used, narrative_inspiration_die,
       luck_current, luck_max, rogue_inspiration_die, rogue_inspiration_given_to,
       image_url, image_crop, open_traditions,
-      magic_defense_bonus, special_defense_bonus, armor_defense_override,
+      magic_defense_bonus, special_defense_bonus, armor_defense_override, combat_inspiration_die,
     } = data;
 
     // death_scale/narrative_inspiration_die/rogue_inspiration_*/armor_defense_override
@@ -206,6 +206,7 @@ const CharacterModel = {
     const setArmorOverride = 'armor_defense_override' in data;
     const setNarrativeDie = 'narrative_inspiration_die' in data;
     const setRogueDie = 'rogue_inspiration_die' in data;
+    const setCombatDie = 'combat_inspiration_die' in data;
     const setRogueGivenTo = 'rogue_inspiration_given_to' in data;
     // image_url joins them: NULL means "no portrait", so COALESCE would make
     // removing a portrait impossible (null would read as "leave unchanged").
@@ -244,6 +245,9 @@ const CharacterModel = {
            magic_defense_bonus   = COALESCE($32, magic_defense_bonus),
            special_defense_bonus = COALESCE($33, special_defense_bonus),
            armor_defense_override = CASE WHEN $34 THEN $35::smallint ELSE armor_defense_override END,
+           combat_inspiration_die = CASE WHEN $36 THEN $37 ELSE combat_inspiration_die END,
+           -- Забране чи витрачене ігрове натхнення скидає кубик, виданий умінням.
+           game_inspiration_die = CASE WHEN $18 IS TRUE THEN NULL ELSE game_inspiration_die END,
            updated_at          = NOW()
        WHERE id = $1
        RETURNING *`,
@@ -271,6 +275,7 @@ const CharacterModel = {
         magic_defense_bonus ?? null,
         special_defense_bonus ?? null,
         setArmorOverride, setArmorOverride ? (armor_defense_override ?? null) : null,
+        setCombatDie, setCombatDie ? (combat_inspiration_die ?? null) : null,
       ]
     );
     return rows[0] || null;
@@ -342,14 +347,14 @@ const CharacterModel = {
             current_hp, current_magic, heroic_actions_used, death_scale,
             health_dice_values, conditions, experience_points, money,
             spell_bonus, temp_hp, defense_bonus, inspiration_used,
-            narrative_inspiration_die, luck_current, luck_max,
+            narrative_inspiration_die, combat_inspiration_die, game_inspiration_die, luck_current, luck_max,
             rogue_inspiration_die, rogue_inspiration_given_to, image_url, image_crop,
             people_id, people_bonus, magic_defense_bonus, special_defense_bonus)
          SELECT user_id, $2, $3, CASE WHEN $5::boolean THEN NULL ELSE race END, $4::uuid, is_public, backstory, notes,
                 current_hp, current_magic, heroic_actions_used, death_scale,
                 health_dice_values, conditions, experience_points, money,
                 spell_bonus, temp_hp, defense_bonus, inspiration_used,
-                narrative_inspiration_die, luck_current, luck_max,
+                narrative_inspiration_die, combat_inspiration_die, game_inspiration_die, luck_current, luck_max,
                 rogue_inspiration_die, rogue_inspiration_given_to, image_url, image_crop,
                 people_id, people_bonus, magic_defense_bonus, special_defense_bonus
          FROM character_sheet.characters WHERE id = $1

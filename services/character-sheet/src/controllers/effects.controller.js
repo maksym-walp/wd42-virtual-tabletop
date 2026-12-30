@@ -1,10 +1,13 @@
 const CharacterStateModel = require('../models/character-state.model');
 const { sheetDerived } = require('../rules');
-const { heroicTotal } = require('../rules/stats');
+const { heroicTotal, INSPIRATION_DIE, characteristicLevel, CHARISMA_SKILLS, skillValues } = require('../rules/stats');
 const { treeModifiersForMany, treeCastSkillOptionsForMany, treeFlatBonusesForMany } = require('../models/tree-modifiers.model');
 const { treeSpellAccessForMany } = require('../models/spell-access.model');
 const EquipmentModel = require('../models/equipment.model');
 const SpellProgressModel = require('../models/spell.model');
+const CombatExtrasModel = require('../models/combat-extras.model');
+const { resolveManeuver } = require('../rules/maneuvers');
+const { inspirationGives } = require('../rules/inspiration');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_IDS = 50;
@@ -33,12 +36,30 @@ const EffectsController = {
     const castSkillOptions = (await treeCastSkillOptionsForMany(ownIds)) ?? {};
     const flatBonuses = (await treeFlatBonusesForMany(ownIds)) ?? {};
 
+    const maneuvers = (await CombatExtrasModel.maneuversForMany(ownIds)) ?? {};
+    const inspirationNodes = (await CombatExtrasModel.inspirationNodesForMany(ownIds)) ?? {};
+
     const result = {};
     for (const character of characters) {
       const own = skills.filter((s) => s.character_id === character.id);
       const access = spellAccess[character.id] ?? { traditions: [], maxComplexity: null };
+      const derived = sheetDerived(character, own, modifiers[character.id] ?? [], flatBonuses[character.id] ?? {});
+      // Переміщення за 1 дію (4.7) з урахуванням Травми.
+      const third = Math.round((skillValues(own).acrobatics ?? 1) / 3);
+      const penalty = derived.effects?.movement_penalty ?? 0;
       result[character.id] = {
-        ...sheetDerived(character, own, modifiers[character.id] ?? [], flatBonuses[character.id] ?? {}),
+        ...derived,
+        movement: { normal: Math.max(0, 4 + third - penalty), careful: Math.max(0, 2 + third - penalty) },
+        death_scale: character.death_scale ?? null,
+        death_heroism_used: !!character.death_heroism_used,
+        luck_current: Number(character.luck_current) || 0,
+        // Ігрове: виданий умінням кубик або кубик за Харизмою.
+        inspiration_die: character.inspiration_used
+          ? null : character.game_inspiration_die
+            ?? INSPIRATION_DIE[characteristicLevel(own, CHARISMA_SKILLS)] ?? null,
+        combat_inspiration_die: character.combat_inspiration_die ?? null,
+        inspiration_gives: inspirationGives(inspirationNodes[character.id]),
+        maneuvers: (maneuvers[character.id] ?? []).map((row) => resolveManeuver(row, own)),
         conditions: character.conditions || [],
         // Архетип потрібен трекеру для правила повторення дій (4.10):
         // бійцю не рахуються атаки, чаклуну — чарування.

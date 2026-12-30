@@ -59,6 +59,8 @@ export function buildSkillTreeImportTemplate() {
 //                            magic_form  — одне з: ${magicFormList}
 //                            skill_key   — одне з: ${skillList}
 //                            note         — рядок до 200 символів (напр. "проти звірів"), або ""
+//   inspiration_grants  — уміння давати натхнення: { kind: game|combat|narrative,
+//                          die: d4…d12, count: 1…10 }
 //   modifiers           — масив механічних модифікаторів кидків (міграція 112):
 //                          { id, target, mode, value, situational, note }
 //                            id          — рядок, стабільний ключ picker'а (можна "")
@@ -104,6 +106,7 @@ export function buildSkillTreeImportTemplate() {
       "is_root": true,
       "unlocks_complexity": null,
       "cast_skill_options": [],
+      "inspiration_grants": [],
       "modifiers": [
         { "id": "", "target": "endurance_timer", "mode": "bonus", "value": 1, "situational": false, "note": "" }
       ],
@@ -125,6 +128,7 @@ export function buildSkillTreeImportTemplate() {
       "is_root": false,
       "unlocks_complexity": null,
       "cast_skill_options": [],
+      "inspiration_grants": [],
       "modifiers": [],
       "grants": [
         { "item_kind": "ability", "item_id": "00000000-0000-0000-0000-000000000000", "mode": "unlock", "form_key": null }

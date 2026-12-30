@@ -54,7 +54,7 @@ const CombatSceneModel = {
   async advanceRound(id, campaignId) {
     const { rows } = await pool.query(
       `UPDATE campaigns.combat_scenes
-       SET round_number = round_number + 1, updated_at = NOW()
+       SET round_number = round_number + 1, current_combatant_id = NULL, updated_at = NOW()
        WHERE id = $1 AND campaign_id = $2
        RETURNING *`,
       [id, campaignId]
@@ -72,6 +72,18 @@ const CombatSceneModel = {
       );
     }
     return scene;
+  },
+
+  // Чий зараз хід; null — у раунді більше нікому ходити.
+  async setCurrent(id, combatantId) {
+    const { rows } = await pool.query(
+      `UPDATE campaigns.combat_scenes
+       SET current_combatant_id = $2, updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [id, combatantId]
+    );
+    return rows[0] || null;
   },
 
   // Позначає бій завершеним (ended_at). Повторне завершення нічого не змінює.

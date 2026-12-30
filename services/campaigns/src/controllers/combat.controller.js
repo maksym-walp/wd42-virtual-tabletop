@@ -7,6 +7,7 @@ const bus = require('../realtime/bus');
 const { loadCampaignOr404, canManage, canView, isAdmin } = require('./load-campaign');
 const { deriveCombatStats } = require('../utils/compendium-combat-stats');
 const { resolveAttack } = require('../utils/attack');
+const { resolveManeuver } = require('../utils/maneuver');
 const CharacterSheetClient = require('../clients/character-sheet.client');
 const { fatigueNotifications } = require('./timer.controller');
 
@@ -19,6 +20,8 @@ const MAX_COMPENDIUM_QUANTITY = 20;
 // Межа кількості цілей одного каста — запобіжник реалізації, не число з
 // книги правил (та дозволяє декілька цілей, розділ 9, але не фіксує межу).
 const MAX_CAST_TARGETS = 10;
+const MANEUVER_CHECKS = ['none', 'defense', 'resist', 'contest', 'self'];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Застосовує вже розвʼязану шкоду (outcome.hp_damage) до цілі атаки чи
 // каста: персонажу гравця — через character-sheet (там поточний максимум
@@ -27,7 +30,8 @@ const MAX_CAST_TARGETS = 10;
 async function applyOutcomeToTarget(target, campaign, outcome, authorization) {
   let sheet = null;
   let targetRow = await CombatantModel.findInCampaign(target.id, campaign.id);
-  if (outcome.hp_damage > 0) {
+  // Під час Передсмертного героїзму шкода ігнорується (5.4).
+  if (outcome.hp_damage > 0 && !targetRow.heroism_active) {
     if (target.character_id) {
       sheet = await CharacterSheetClient.applyDamage(authorization, target.character_id, outcome.hp_damage);
       targetRow = await CombatantModel.update(target.id, campaign.id, {
@@ -64,6 +68,84 @@ function redactForPlayers(combatant) {
   for (const key of HIDDEN_COMBATANT_FIELDS) redacted[key] = combatant[key];
   return redacted;
 }
+
+// Вартість дії від клієнта (чаклуну атака коштує 2, заклинання — 1–3).
+const actionCost = (v) => Math.min(Math.max(Math.trunc(Number(v)) || 1, 1), 3);
+
+// Списує героїчну дію з листа (4.11). Повертає false, якщо відповідь із
+// помилкою вже відправлена.
+async function spendHeroic(req, res, combatant) {
+  if (!combatant.character_id) {
+    res.status(400).json({ message: 'Героїчні дії мають лише персонажі гравців' });
+    return false;
+  }
+  try {
+    await CharacterSheetClient.spendHeroic(req.headers?.authorization, combatant.character_id);
+  } catch (err) {
+    if (!err.statusCode) throw err;
+    res.status(err.statusCode).json({ message: err.message });
+    return false;
+  }
+  return true;
+}
+
+// Ухилення цілі — реакція (4.5.1). Новий результат замінює активний захист
+// лише якщо він вищий. → { activeDefense, dodged }
+async function applyTargetDodge(target, dodge) {
+  const current = Number(target.active_defense) || 0;
+  if (!dodge) return { activeDefense: current, dodged: null };
+  const rolled = Math.max(0, Math.trunc(Number(dodge.total) || 0));
+  const activeDefense = Math.max(current, rolled);
+  const row = await CombatantModel.consumeReaction(target.id, activeDefense);
+  if (!row) return { activeDefense: current, dodged: null };
+  return { activeDefense, dodged: { rolled, formula: dodge.formula ?? null, active_defense: activeDefense } };
+}
+
+// Завершення ходу Передсмертного героїзму: персонаж знову падає (5.4).
+async function finishHeroism(combatant, campaign, authorization) {
+  await CharacterSheetClient.endHeroism(authorization, combatant.character_id);
+  return CombatantModel.update(combatant.id, campaign.id, { heroism_active: false });
+}
+
+// Передає хід наступному. → комбатант або null, якщо всі вже походили.
+async function passTurn(scene, campaign, authorization) {
+  if (scene.current_combatant_id) {
+    const current = await CombatantModel.findInCampaign(scene.current_combatant_id, campaign.id);
+    if (current?.heroism_active) await finishHeroism(current, campaign, authorization);
+  }
+  const next = await CombatantModel.findNextToAct(scene.id);
+  const combatant = next ? await CombatantModel.markActed(next.id) : null;
+  await CombatSceneModel.setCurrent(scene.id, combatant?.id ?? null);
+  return combatant;
+}
+
+// Спільні перевірки дії комбатантом: ГМ або власник, активна сцена.
+// → { campaign, scene, combatant, gm } або null (відповідь уже відправлена).
+async function loadActor(req, res, combatantId) {
+  const campaign = await loadCampaignOr404(req, res);
+  if (!campaign) return null;
+  if (!combatantId) { res.status(400).json({ message: 'combatant_id є обовʼязковим' }); return null; }
+
+  const gm = canManage(campaign, req.user);
+  if (!gm && !await CombatantModel.isOwnedByUser(combatantId, campaign.id, req.user.sub)) {
+    res.status(403).json({ message: 'Доступ заборонено' });
+    return null;
+  }
+  const scene = await CombatSceneModel.findCurrentByCampaign(campaign.id);
+  if (!scene) { res.status(404).json({ message: 'Активної бойової сцени не знайдено' }); return null; }
+  if (scene.ended_at) { res.status(409).json({ message: 'Бій уже завершено' }); return null; }
+
+  const combatant = await CombatantModel.findInCampaign(combatantId, campaign.id);
+  if (!combatant || combatant.combat_scene_id !== scene.id) {
+    res.status(404).json({ message: 'Комбатанта не знайдено' });
+    return null;
+  }
+  return { campaign, scene, combatant, gm };
+}
+
+// Типи дій, що не мають власного потоку (атака й каст — окремо). 'other' —
+// героїчна дія на щось поза переліком.
+const PLAIN_ACTIONS = ['move', 'interact', 'help', 'maneuver', 'other'];
 
 const CombatController = {
   async getCurrent(req, res) {
@@ -207,12 +289,163 @@ const CombatController = {
     if (!scene) return res.status(404).json({ message: 'Активної бойової сцени не знайдено' });
     if (scene.ended_at) return res.status(409).json({ message: 'Бій уже завершено' });
 
-    const next = await CombatantModel.findNextToAct(scene.id);
-    if (!next) return res.status(404).json({ message: 'Усі комбатанти вже походили цього раунду' });
-
-    const combatant = await CombatantModel.markActed(next.id);
+    const combatant = await passTurn(scene, campaign, req.headers?.authorization);
     bus.publish(campaign.id, 'combat');
+    if (!combatant) return res.status(404).json({ message: 'Усі комбатанти вже походили цього раунду' });
     res.json({ combatant });
+  },
+
+  // POST /:id/combat/end-turn { combatant_id } — гравець (або ГМ) завершує
+  // поточний хід; combatant: null — у раунді більше нікому ходити.
+  async endTurn(req, res) {
+    const ctx = await loadActor(req, res, req.body?.combatant_id);
+    if (!ctx) return;
+    if (ctx.scene.current_combatant_id !== ctx.combatant.id) {
+      return res.status(409).json({ message: 'Зараз не хід цього комбатанта' });
+    }
+    const combatant = await passTurn(ctx.scene, ctx.campaign, req.headers?.authorization);
+    bus.publish(ctx.campaign.id, 'combat');
+    res.json({ combatant });
+  },
+
+  // POST /:id/combat/action { combatant_id, type, cost, heroic, note } —
+  // переміщення, взаємодія, допомога, маневр: лише облік дії та журнал.
+  async action(req, res) {
+    const { combatant_id, type, heroic, note } = req.body || {};
+    if (!PLAIN_ACTIONS.includes(type)) {
+      return res.status(400).json({ message: `type — одне з: ${PLAIN_ACTIONS.join(', ')}` });
+    }
+    const ctx = await loadActor(req, res, combatant_id);
+    if (!ctx) return;
+    if (heroic && !await spendHeroic(req, res, ctx.combatant)) return;
+
+    const cost = heroic ? 0 : actionCost(req.body.cost);
+    const combatant = await CombatantModel.spendAction(ctx.combatant.id, type, cost);
+    await CombatLogModel.add(ctx.scene.id, {
+      round_number: ctx.scene.round_number,
+      actor: ctx.combatant,
+      target: null,
+      kind: 'action',
+      payload: { type, cost, heroic: !!heroic, note: note ? String(note).slice(0, 200) : null },
+      is_gm_only: ctx.combatant.is_hidden,
+    });
+    bus.publish(ctx.campaign.id, 'combat');
+    if (heroic) bus.publish(ctx.campaign.id, 'characters');
+    res.json({ combatant });
+  },
+
+  // POST /:id/combat/reaction { combatant_id, active_defense, formula } —
+  // реакція, оголошена власником: ухилення (з результатом кубика) чи інша.
+  async reaction(req, res) {
+    const ctx = await loadActor(req, res, req.body?.combatant_id);
+    if (!ctx) return;
+
+    const rolled = req.body.active_defense;
+    const isDodge = rolled !== undefined && rolled !== null;
+    const value = isDodge
+      ? Math.max(Number(ctx.combatant.active_defense) || 0, Math.trunc(Number(rolled) || 0))
+      : null;
+    const combatant = await CombatantModel.consumeReaction(ctx.combatant.id, value);
+    if (!combatant) {
+      return res.status(409).json({ message: 'Реакція недоступна: немає залишеної дії або її вже використано' });
+    }
+    await CombatLogModel.add(ctx.scene.id, {
+      round_number: ctx.scene.round_number,
+      actor: ctx.combatant,
+      target: null,
+      kind: 'dodge',
+      payload: isDodge
+        ? { total: Math.trunc(Number(rolled) || 0), active_defense: value, formula: req.body.formula ?? null }
+        : { reaction: true },
+      is_gm_only: ctx.combatant.is_hidden,
+    });
+    bus.publish(ctx.campaign.id, 'combat');
+    res.json({ combatant });
+  },
+
+  // POST /:id/combat/assist { helper_id, target_id, cost, heroic } —
+  // допомога непритомному: +1 на шкалі смерті, раз за раунд на нього (5.3.3).
+  async assist(req, res) {
+    const { helper_id, target_id, heroic } = req.body || {};
+    if (!target_id || helper_id === target_id) {
+      return res.status(400).json({ message: 'target_id — інший комбатант' });
+    }
+    const ctx = await loadActor(req, res, helper_id);
+    if (!ctx) return;
+
+    const target = await CombatantModel.findInCampaign(target_id, ctx.campaign.id);
+    if (!target || target.combat_scene_id !== ctx.scene.id) {
+      return res.status(404).json({ message: 'Комбатанта не знайдено' });
+    }
+    if (!target.character_id) return res.status(400).json({ message: 'Шкалу смерті мають лише персонажі гравців' });
+    if (target.assisted_round === ctx.scene.round_number) {
+      return res.status(409).json({ message: 'Цьому персонажу вже допомогли в цьому раунді' });
+    }
+    if (heroic && !await spendHeroic(req, res, ctx.combatant)) return;
+
+    let saved;
+    try {
+      saved = await CharacterSheetClient.deathAssist(req.headers?.authorization, target.character_id);
+    } catch (err) {
+      if (!err.statusCode) throw err;
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+
+    const targetRow = await CombatantModel.update(target.id, ctx.campaign.id, {
+      assisted_round: ctx.scene.round_number,
+      ...(saved.result.awake ? { health: saved.result.current_hp } : {}),
+    });
+    const cost = heroic ? 0 : Math.min(actionCost(req.body.cost), 2);
+    const helper = await CombatantModel.spendAction(ctx.combatant.id, 'help', cost);
+    await CombatLogModel.add(ctx.scene.id, {
+      round_number: ctx.scene.round_number,
+      actor: ctx.combatant,
+      target,
+      kind: 'assist',
+      payload: { ...saved.result, cost, heroic: !!heroic },
+      is_gm_only: ctx.combatant.is_hidden || target.is_hidden,
+    });
+    bus.publish(ctx.campaign.id, 'combat');
+    bus.publish(ctx.campaign.id, 'characters');
+    res.json({ result: saved.result, helper, target: targetRow });
+  },
+
+  // POST /:id/combat/heroism { combatant_id, finish } — Передсмертний
+  // героїзм (5.4): піднятися на один хід; finish — знову впасти.
+  async heroism(req, res) {
+    const ctx = await loadActor(req, res, req.body?.combatant_id);
+    if (!ctx) return;
+    const { combatant, campaign, scene } = ctx;
+    if (!combatant.character_id) return res.status(400).json({ message: 'Героїзм доступний лише персонажам гравців' });
+    const finish = !!req.body.finish;
+    if (finish !== !!combatant.heroism_active) {
+      return res.status(409).json({ message: finish ? 'Героїзм не триває' : 'Героїзм уже триває' });
+    }
+
+    let row;
+    try {
+      if (finish) {
+        row = await finishHeroism(combatant, campaign, req.headers?.authorization);
+      } else {
+        await CharacterSheetClient.startHeroism(req.headers?.authorization, combatant.character_id);
+        await CombatantModel.update(combatant.id, campaign.id, { actions_used: 0, actions_log: [] });
+        row = await CombatantModel.update(combatant.id, campaign.id, { heroism_active: true });
+      }
+    } catch (err) {
+      if (!err.statusCode) throw err;
+      return res.status(err.statusCode).json({ message: err.message });
+    }
+    await CombatLogModel.add(scene.id, {
+      round_number: scene.round_number,
+      actor: combatant,
+      target: null,
+      kind: 'heroism',
+      payload: { finish },
+      is_gm_only: combatant.is_hidden,
+    });
+    bus.publish(campaign.id, 'combat');
+    bus.publish(campaign.id, 'characters');
+    res.json({ combatant: row });
   },
 
   async nextRound(req, res) {
@@ -224,9 +457,20 @@ const CombatController = {
     if (!scene) return res.status(404).json({ message: 'Активної бойової сцени не знайдено' });
     if (scene.ended_at) return res.status(409).json({ message: 'Бій уже завершено' });
 
+    // Героїзм того, чий хід обриває новий раунд, минає зараз: advanceRound
+    // забуває поточного комбатанта.
+    if (scene.current_combatant_id) {
+      const current = await CombatantModel.findInCampaign(scene.current_combatant_id, campaign.id);
+      if (current?.heroism_active) await finishHeroism(current, campaign, req.headers?.authorization);
+    }
+
     const updated = await CombatSceneModel.advanceRound(scene.id, campaign.id);
+    // Перший за ініціативою одразу отримує хід.
+    const combatant = await passTurn(
+      { ...scene, current_combatant_id: null }, campaign, req.headers?.authorization
+    );
     bus.publish(campaign.id, 'combat');
-    res.json({ scene: updated });
+    res.json({ scene: { ...updated, current_combatant_id: combatant?.id ?? null }, combatant });
   },
 
   // Завершення бою: кожен розпочатий раунд — година таймера діяльності
@@ -254,6 +498,15 @@ const CombatController = {
     }
 
     const ended = await CombatSceneModel.end(scene.id, campaign.id);
+
+    // Вдача пройдисвіта за 5 різних типів дій за бій (7.3.1). Після позначки
+    // ended_at, тож повторне завершення пункт не додасть; архетип перевіряє
+    // character-sheet. Невдача не має скасовувати завершення бою.
+    const varied = combatants.filter((c) => c.character_id && (c.action_types_used?.length ?? 0) >= 5);
+    for (const c of varied) {
+      await CharacterSheetClient.awardLuck(req.headers?.authorization, c.character_id)
+        ?.catch?.((err) => console.warn('luck award failed', err.message));
+    }
     bus.publish(campaign.id, 'combat');
     if (characterIds.length) bus.publish(campaign.id, 'characters');
     res.json({ scene: ended, already_ended: false, hours, results, notifications: fatigueNotifications(results) });
@@ -274,7 +527,7 @@ const CombatController = {
     const campaign = await loadCampaignOr404(req, res);
     if (!campaign) return;
 
-    const { attacker_id, target_id, hit, dodge, damage, weapon } = req.body || {};
+    const { attacker_id, target_id, hit, dodge, damage, weapon, heroic } = req.body || {};
     if (!attacker_id || !target_id) {
       return res.status(400).json({ message: 'attacker_id і target_id є обовʼязковими' });
     }
@@ -303,17 +556,8 @@ const CombatController = {
       return res.status(404).json({ message: 'Комбатант не з цієї сцени' });
     }
 
-    // Ухилення: ціль тримала реакцію, і клієнт уже кинув за неї кубик
-    // (4.5.1). Новий результат замінює наявний активний захист лише якщо
-    // він вищий; прапорець реакції знімається в будь-якому разі.
-    let activeDefense = Number(target.active_defense) || 0;
-    let dodged = null;
-    if (dodge && target.reaction_reserved) {
-      const rolled = Math.max(0, Math.trunc(Number(dodge.total) || 0));
-      activeDefense = Math.max(activeDefense, rolled);
-      await CombatantModel.applyDodge(target.id, activeDefense);
-      dodged = { rolled, formula: dodge.formula ?? null, active_defense: activeDefense };
-    }
+    if (heroic && !await spendHeroic(req, res, attacker)) return;
+    const { activeDefense, dodged } = await applyTargetDodge(target, dodge);
 
     const outcome = resolveAttack({
       total: hit.total,
@@ -333,10 +577,11 @@ const CombatController = {
     const { targetRow, sheet } = await applyOutcomeToTarget(target, campaign, outcome, req.headers?.authorization);
 
     // Атака коштує дію — трекер і журнал повторень (4.2, 4.10).
-    const attackerRow = await CombatantModel.spendAction(attacker.id, 'attack');
+    const attackerRow = await CombatantModel.spendAction(attacker.id, 'attack', heroic ? 0 : actionCost(req.body.action_cost));
 
     const payload = {
       weapon: weapon ?? null,
+      heroic: !!heroic,
       hit: { ...hit, ...outcome },
       dodge: dodged,
       damage: damage ? { ...damage, ...outcome } : null,
@@ -384,7 +629,7 @@ const CombatController = {
     const campaign = await loadCampaignOr404(req, res);
     if (!campaign) return;
 
-    const { caster_id, spell, targets } = req.body || {};
+    const { caster_id, spell, targets, heroic } = req.body || {};
     if (!caster_id || !spell?.id || !Number.isFinite(Number(spell.energy_cost))) {
       return res.status(400).json({ message: 'caster_id і spell (id, energy_cost) є обовʼязковими' });
     }
@@ -417,6 +662,8 @@ const CombatController = {
       return res.status(404).json({ message: 'Комбатанта не знайдено або він не з цієї сцени' });
     }
 
+    if (heroic && !await spendHeroic(req, res, caster)) return;
+
     // Енергія списується одразу й повністю, до будь-якого розвʼязання
     // кидків — при недостатній енергії жодна шкода чи запис журналу не
     // створюється (character-sheet сам повертає 400 у цьому разі).
@@ -435,14 +682,7 @@ const CombatController = {
       const t = targets[i];
       const target = targetRows[i];
 
-      let activeDefense = Number(target.active_defense) || 0;
-      let dodged = null;
-      if (t.dodge && target.reaction_reserved) {
-        const rolled = Math.max(0, Math.trunc(Number(t.dodge.total) || 0));
-        activeDefense = Math.max(activeDefense, rolled);
-        await CombatantModel.applyDodge(target.id, activeDefense);
-        dodged = { rolled, formula: t.dodge.formula ?? null, active_defense: activeDefense };
-      }
+      const { activeDefense, dodged } = await applyTargetDodge(target, t.dodge);
 
       const outcome = resolveAttack({
         total: t.hit.total,
@@ -463,6 +703,7 @@ const CombatController = {
           id: spell.id, name: spell.name ?? null, form_key: spell.form_key ?? null,
           form_label: spell.form_label ?? null, skill_key: spell.skill_key ?? null,
         },
+        heroic: !!heroic,
         hit: { ...t.hit, ...outcome },
         dodge: dodged,
         damage: t.damage ? { ...t.damage, ...outcome } : null,
@@ -485,7 +726,7 @@ const CombatController = {
     }
 
     // Один каст — одна дія, незалежно від кількості цілей.
-    const casterRow = await CombatantModel.spendAction(caster.id, 'cast');
+    const casterRow = await CombatantModel.spendAction(caster.id, 'cast', heroic ? 0 : actionCost(req.body.action_cost));
 
     bus.publish(campaign.id, 'combat');
     // Кастер сам — персонаж гравця, чия енергія щойно змінилась; будь-яка
@@ -495,6 +736,147 @@ const CombatController = {
     res.json({ energy: energyResult.result, per_target: perTarget, caster: casterRow });
   },
 
+  // POST /:id/combat/maneuver { actor_id, ability: { id, name }, check,
+  // difficulty, actor_roll, targets: [{ target_id, target_roll, dodge, damage }],
+  // heroic, action_cost } — використання вміння в бою (4.6). Для 'none' і
+  // 'self' цілей може не бути.
+  async maneuver(req, res) {
+    const { actor_id: actorId, ability, check, difficulty, heroic } = req.body || {};
+    const targets = req.body?.targets ?? [];
+    const actorRoll = req.body?.actor_roll ?? null;
+    if (!UUID_RE.test(ability?.id ?? '') || !MANEUVER_CHECKS.includes(check)) {
+      return res.status(400).json({ message: `ability.id і check (${MANEUVER_CHECKS.join(', ')}) є обовʼязковими` });
+    }
+    if (!Array.isArray(targets) || targets.length > MAX_CAST_TARGETS) {
+      return res.status(400).json({ message: `targets — масив до ${MAX_CAST_TARGETS} цілей` });
+    }
+    const needsTarget = ['defense', 'resist', 'contest'].includes(check);
+    if (needsTarget && !targets.length) return res.status(400).json({ message: 'Маневр потребує цілі' });
+    if (targets.some((t) => t?.target_id === actorId)) {
+      return res.status(400).json({ message: 'Маневр не можна спрямувати на себе' });
+    }
+    if (['resist', 'self'].includes(check) && !Number.isFinite(Number(difficulty))) {
+      return res.status(400).json({ message: 'difficulty є обовʼязковою' });
+    }
+    if (['defense', 'contest', 'self'].includes(check)
+        && (check === 'self' || !targets.length ? !Number.isFinite(Number(actorRoll?.total))
+          : targets.some((t) => !Number.isFinite(Number((t.actor_roll ?? actorRoll)?.total))))) {
+      return res.status(400).json({ message: 'actor_roll.total — результат кидка виконавця' });
+    }
+
+    const ctx = await loadActor(req, res, actorId);
+    if (!ctx) return;
+    const { campaign, scene, combatant: actor } = ctx;
+    if (!actor.character_id) return res.status(400).json({ message: 'Маневри з вмінь мають лише персонажі гравців' });
+
+    const targetRows = await Promise.all(targets.map((t) => CombatantModel.findInCampaign(t.target_id, campaign.id)));
+    if (targetRows.some((t) => !t || t.combat_scene_id !== scene.id)) {
+      return res.status(404).json({ message: 'Комбатанта не знайдено або він не з цієї сцени' });
+    }
+    if (heroic && !await spendHeroic(req, res, actor)) return;
+
+    const authorization = req.headers?.authorization;
+    const perTarget = [];
+    // Без цілей — один запис про самого виконавця.
+    for (let i = 0; i < Math.max(targets.length, 1); i += 1) {
+      const t = targets[i] ?? {};
+      const target = targetRows[i] ?? null;
+      const roll = t.actor_roll ?? actorRoll;
+      const { activeDefense, dodged } = target && check === 'defense'
+        ? await applyTargetDodge(target, t.dodge)
+        : { activeDefense: 0, dodged: null };
+
+      const outcome = resolveManeuver({
+        check, actorRoll: roll, targetRoll: t.target_roll, difficulty,
+        damage: t.damage?.total,
+        passiveDefense: target?.passive_defense, activeDefense,
+      });
+
+      let targetRow = target;
+      let sheet = null;
+      if (target) {
+        if (outcome.attack && outcome.attack.passive_after !== (Number(target.passive_defense) || 0)) {
+          await CombatantModel.update(target.id, campaign.id, { passive_defense: outcome.attack.passive_after });
+        }
+        ({ targetRow, sheet } = await applyOutcomeToTarget(target, campaign, outcome, authorization));
+      }
+
+      const payload = {
+        ability: { id: ability.id, name: ability.name ?? null },
+        check,
+        heroic: !!heroic,
+        success: outcome.success,
+        difficulty: ['resist', 'self'].includes(check) ? Number(difficulty) : null,
+        actor_roll: ['defense', 'contest', 'self'].includes(check) ? roll : null,
+        target_roll: ['resist', 'contest'].includes(check) ? t.target_roll ?? null : null,
+        hit: outcome.attack,
+        dodge: dodged,
+        damage: t.damage ? { ...t.damage, hp_damage: outcome.hp_damage } : null,
+        sheet: sheet?.result ?? null,
+      };
+      const entry = await CombatLogModel.add(scene.id, {
+        round_number: scene.round_number,
+        actor,
+        target,
+        kind: 'maneuver',
+        payload,
+        is_gm_only: actor.is_hidden || !!target?.is_hidden,
+      });
+      perTarget.push({ target_id: target?.id ?? null, ...payload, target: targetRow, log_entry: entry });
+    }
+
+    const row = await CombatantModel.spendAction(
+      actor.id, `maneuver:${ability.id}`, heroic ? 0 : actionCost(req.body.action_cost)
+    );
+    if (perTarget.some((r) => r.success)) {
+      // Позначка освоєння не має скасовувати вже виконаний маневр.
+      await CharacterSheetClient.masterAbility(authorization, actor.character_id, ability.id).catch(() => {});
+    }
+    bus.publish(campaign.id, 'combat');
+    bus.publish(campaign.id, 'characters');
+    res.json({ per_target: perTarget, actor: row });
+  },
+
+  // POST /:id/combat/inspire { giver_id, target_id, kind, heroic } — дати
+  // союзнику натхнення вмінням з дерева (1.3); коштує 1 дію.
+  async inspire(req, res) {
+    const { giver_id: giverId, target_id: targetId, kind, heroic } = req.body || {};
+    if (!['game', 'combat'].includes(kind) || !targetId) {
+      return res.status(400).json({ message: 'target_id і kind (game або combat) є обовʼязковими' });
+    }
+    const ctx = await loadActor(req, res, giverId);
+    if (!ctx) return;
+    const { campaign, scene, combatant: giver } = ctx;
+    const target = await CombatantModel.findInCampaign(targetId, campaign.id);
+    if (!target || target.combat_scene_id !== scene.id || !target.character_id || !giver.character_id) {
+      return res.status(400).json({ message: 'Натхнення дає персонаж персонажу з цієї сцени' });
+    }
+    if (heroic && !await spendHeroic(req, res, giver)) return;
+
+    let given;
+    try {
+      given = await CharacterSheetClient.giveInspiration(req.headers?.authorization, giver.character_id, {
+        target_id: target.character_id, kind, in_combat: true,
+      });
+    } catch (err) {
+      if (err.statusCode) return res.status(err.statusCode).json({ message: err.message });
+      throw err;
+    }
+
+    const row = await CombatantModel.spendAction(giver.id, 'inspire', heroic ? 0 : 1);
+    await CombatLogModel.add(scene.id, {
+      round_number: scene.round_number,
+      actor: giver,
+      target,
+      kind: 'inspiration',
+      payload: { kind, die: given.result.die, heroic: !!heroic },
+      is_gm_only: giver.is_hidden || target.is_hidden,
+    });
+    bus.publish(campaign.id, 'combat');
+    bus.publish(campaign.id, 'characters');
+    res.json({ given: given.result, giver: row });
+  },
+
   // POST /:id/combat/log — кидок, що нікого не атакує (ініціатива, рятівний
   // кидок від смерті, окреме ухилення), але який теж має бути видимим.
   async addLogEntry(req, res) {
@@ -502,8 +884,8 @@ const CombatController = {
     if (!campaign) return;
 
     const { combatant_id, kind, payload } = req.body || {};
-    if (!['dodge', 'initiative', 'death_save', 'damage'].includes(kind)) {
-      return res.status(400).json({ message: 'kind має бути dodge, initiative, death_save або damage' });
+    if (!['dodge', 'initiative', 'death_save', 'damage', 'luck'].includes(kind)) {
+      return res.status(400).json({ message: 'kind має бути dodge, initiative, death_save, damage або luck' });
     }
 
     const gm = canManage(campaign, req.user);

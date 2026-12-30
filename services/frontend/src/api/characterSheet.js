@@ -73,6 +73,26 @@ const characterApi = {
     return data; // { result, character, effects, timer, roll_profiles }
   },
 
+  async spendLuck(id) {
+    const { data } = await api.post(`${BASE}/${id}/luck/spend`);
+    return data; // { result: { left }, character }
+  },
+
+  async spendInspiration(id, kind = 'game') {
+    const { data } = await api.post(`${BASE}/${id}/inspiration/spend`, { kind });
+    return data; // { result: { kind, die }, character }
+  },
+
+  async inspirationTargets(id) {
+    const { data } = await api.get(`${BASE}/${id}/inspiration/targets`);
+    return data.characters; // [{ id, name }]
+  },
+
+  async giveInspiration(id, targetId, kind) {
+    const { data } = await api.post(`${BASE}/${id}/inspiration/give`, { target_id: targetId, kind });
+    return data.result;
+  },
+
   // Пакетні ефекти станів, профілі кидків і зброя для трекера бою:
   // { [id]: { effects, roll_profiles, weapons, conditions, heroic_left, timer } }.
   async getEffects(ids) {

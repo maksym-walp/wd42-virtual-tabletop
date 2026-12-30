@@ -54,6 +54,13 @@ router.get('/:id/combat', wrap(CombatController.getCurrent));
 router.post('/:id/combat/next-turn', wrap(CombatController.nextTurn));
 router.post('/:id/combat/next-round', wrap(CombatController.nextRound));
 router.post('/:id/combat/end', wrap(CombatController.endCombat));
+router.post('/:id/combat/end-turn', wrap(CombatController.endTurn));
+router.post('/:id/combat/action', wrap(CombatController.action));
+router.post('/:id/combat/reaction', wrap(CombatController.reaction));
+router.post('/:id/combat/assist', wrap(CombatController.assist));
+router.post('/:id/combat/heroism', wrap(CombatController.heroism));
+router.post('/:id/combat/maneuver', wrap(CombatController.maneuver));
+router.post('/:id/combat/inspire', wrap(CombatController.inspire));
 // Атака: кидки прийшли з клієнта, порівняння й зношування — тут.
 router.post('/:id/combat/attack', wrap(CombatController.attack));
 // Каст бойового заклинання: той самий потік, плюс списання магічної енергії.

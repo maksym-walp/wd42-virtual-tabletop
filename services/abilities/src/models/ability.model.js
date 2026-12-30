@@ -26,6 +26,34 @@ const DURATION_UNITS = ['instant', 'action', 'round', 'seconds', 'minutes', 'hou
 const normalizeComponents = (components) => (Array.isArray(components) ? components : []);
 const serializeComponents = (components) => JSON.stringify(normalizeComponents(components));
 
+// Бойові поля маневру (4.6) — за зразком заклинань. Навички — ті самі 20
+// ключів, що й у character_sheet.skills.
+const SKILL_KEYS = [
+  'evasion', 'acrobatics', 'stealth', 'sleight_of_hand',
+  'strength', 'immunity', 'magic_sense', 'endurance',
+  'history', 'nature', 'erudition', 'mysticism',
+  'intuition', 'spellcasting', 'cleverness', 'perception',
+  'will', 'deception', 'artistry', 'persuasion',
+];
+const MANEUVER_CHECKS = ['none', 'defense', 'resist', 'contest', 'self'];
+const DAMAGE_DICE = ['d4', 'd6', 'd8', 'd10', 'd12'];
+
+const clampInt = (v, min, max) => Math.min(Math.max(Math.trunc(Number(v)) || min, min), max);
+const normalizeSkill = (v) => (SKILL_KEYS.includes(v) ? v : null);
+const normalizeCheck = (v) => (MANEUVER_CHECKS.includes(v) ? v : 'none');
+const normalizeDie = (v) => (DAMAGE_DICE.includes(v) ? v : null);
+const normalizeActionCost = (v) => clampInt(v, 1, 3);
+const normalizeDiceCount = (v) => clampInt(v, 1, 20);
+
+// У порядку COMBAT_COLUMNS.
+const combatValues = (r) => [
+  normalizeActionCost(r.action_cost), normalizeSkill(r.maneuver_skill), normalizeCheck(r.maneuver_check),
+  normalizeSkill(r.resist_skill), normalizeDie(r.damage_die), normalizeDiceCount(r.damage_dice_count),
+];
+const COMBAT_COLUMNS = [
+  'action_cost', 'maneuver_skill', 'maneuver_check', 'resist_skill', 'damage_die', 'damage_dice_count',
+];
+
 // Форми вміння — та сама модель, що й у заклинань (spellbook
 // normalizeForms). Колонки самого рядка entries — основна (Повноцінна)
 // форма; entries.forms (JSONB) — додаткові рівневі форми: 'primitive'
@@ -52,6 +80,9 @@ function normalizeForms(forms) {
       lore_creator: form.lore_creator || null,
       lore_creator_npc_id: form.lore_creator_npc_id || null,
       components: normalizeComponents(form.components),
+      action_cost: normalizeActionCost(form.action_cost),
+      damage_die: normalizeDie(form.damage_die),
+      damage_dice_count: normalizeDiceCount(form.damage_dice_count),
     }));
 }
 
@@ -62,7 +93,7 @@ function serializeForms(forms) {
 const IMPORT_COLUMNS = [
   'user_id', 'name', 'archetypes', 'mechanical_desc', 'narrative_desc', 'is_public',
   'is_maneuver', 'duration_value', 'duration_unit', 'lore_creator', 'lore_creator_npc_id', 'is_canonical',
-  'forms', 'components',
+  'forms', 'components', ...COMBAT_COLUMNS,
 ];
 
 // Один багаторядковий INSERT на всю пачку; null — коли жоден запис не валідний.
@@ -88,6 +119,7 @@ function buildImportInsert(userId, records, isCanonical) {
       isCanonical,
       serializeForms(record.forms),
       serializeComponents(record.components),
+      ...combatValues(record),
     );
     return `(${IMPORT_COLUMNS.map((_, idx) => `$${start + idx + 1}`).join(', ')})`;
   });
@@ -171,14 +203,14 @@ const AbilityModel = {
       `INSERT INTO abilities.entries
          (user_id, name, archetypes, mechanical_desc, narrative_desc, is_public, prerequisite_node_ids, prerequisite_logic, image_url,
           is_maneuver, duration_value, duration_unit, lore_creator, lore_creator_npc_id, is_canonical, image_crop,
-          forms, components)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb)
+          forms, components, ${COMBAT_COLUMNS.join(', ')})
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::jsonb,$17::jsonb,$18::jsonb,$19,$20,$21,$22,$23,$24)
        RETURNING *`,
       [
         userId, name, archetypes ?? [], mechanical_desc ?? null, narrative_desc ?? null, is_public ?? false, prerequisite_node_ids ?? [], prerequisite_logic ?? 'or', image_url ?? null,
         is_maneuver ?? false, duration_value ?? null, duration_unit ?? 'instant', lore_creator ?? null, lore_creator_npc_id ?? null,
         is_canonical ?? false, serializeImageCrop(image_url ? image_crop : null),
-        serializeForms(forms), serializeComponents(components),
+        serializeForms(forms), serializeComponents(components), ...combatValues(data),
       ]
     );
     return rows[0];
@@ -197,14 +229,15 @@ const AbilityModel = {
            prerequisite_node_ids=$8, prerequisite_logic=$9, image_url=$10,
            is_maneuver=$11, duration_value=$12, duration_unit=$13,
            lore_creator=$14, lore_creator_npc_id=$15, image_crop=$17::jsonb,
-           forms=$18::jsonb, components=$19::jsonb, updated_at=NOW()
+           forms=$18::jsonb, components=$19::jsonb,
+           ${COMBAT_COLUMNS.map((c, i) => `${c}=$${20 + i}`).join(', ')}, updated_at=NOW()
        WHERE id=$1 AND (user_id=$2 OR $16 = true)
        RETURNING *`,
       [
         id, userId, name, archetypes ?? [], mechanical_desc ?? null, narrative_desc ?? null, is_public ?? false, prerequisite_node_ids ?? [], prerequisite_logic ?? 'or', image_url ?? null,
         is_maneuver ?? false, duration_value ?? null, duration_unit ?? 'instant', lore_creator ?? null, lore_creator_npc_id ?? null, isAdmin,
         serializeImageCrop(image_url ? image_crop : null),
-        serializeForms(forms), serializeComponents(components),
+        serializeForms(forms), serializeComponents(components), ...combatValues(data),
       ]
     );
     return rows[0] || null;

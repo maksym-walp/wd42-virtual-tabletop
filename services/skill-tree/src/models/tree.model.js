@@ -3,6 +3,7 @@ const NodeGrantModel = require('./node-grant.model');
 const { sanitizeComplexity } = require('./spell-access');
 const { sanitizeModifiers } = require('./node-modifier');
 const { sanitizeCastSkillOptions } = require('./node-cast-skill');
+const { sanitizeInspirationGrants } = require('./node-inspiration');
 
 // Flat node bonuses (luck_max_bonus / defense_bonus) are SMALLINT NOT NULL —
 // coerce whatever the imported document holds to a safe integer.
@@ -28,8 +29,9 @@ const TreeModel = {
         const { rows } = await client.query(
           `INSERT INTO skill_tree.nodes
              (id, title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, archetypes, require_both, is_root,
-              unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+              unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus,
+              inspiration_grants)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
            RETURNING id`,
           [
             node.id, node.title, node.description ?? null, node.icon ?? null,
@@ -41,6 +43,7 @@ const TreeModel = {
             JSON.stringify(sanitizeModifiers(node.modifiers)),
             JSON.stringify(sanitizeCastSkillOptions(node.cast_skill_options)),
             toSmallInt(node.luck_max_bonus), toSmallInt(node.defense_bonus),
+            JSON.stringify(sanitizeInspirationGrants(node.inspiration_grants)),
           ]
         );
         idMap[node.id] = rows[0].id;
@@ -82,8 +85,9 @@ const TreeModel = {
         const { rows } = await client.query(
           `INSERT INTO skill_tree.nodes
              (title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, archetypes, require_both, is_root,
-              unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, $12, $13, $14, $15, $16)
+              unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus,
+              inspiration_grants)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, $12, $13, $14, $15, $16, $17)
            RETURNING id`,
           [
             node.title, node.description ?? null, node.icon ?? null,
@@ -95,6 +99,7 @@ const TreeModel = {
             JSON.stringify(sanitizeModifiers(node.modifiers)),
             JSON.stringify(sanitizeCastSkillOptions(node.cast_skill_options)),
             toSmallInt(node.luck_max_bonus), toSmallInt(node.defense_bonus),
+            JSON.stringify(sanitizeInspirationGrants(node.inspiration_grants)),
           ]
         );
         idMap[node.id] = rows[0].id;

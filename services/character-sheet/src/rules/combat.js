@@ -58,7 +58,8 @@ function applyDamage(character, skills, rawAmount) {
   const fell = hp_before > 0 && hp_after === 0;
   let death_scale = scale_before;
   // Падаючи, маркер стає на 0 (5.3.1).
-  if (hp_after === 0 && death_scale == null) death_scale = 0;
+  // Маркер +3 лишається після пробудження — нове падіння починає з нуля.
+  if (hp_after === 0 && (death_scale == null || death_scale >= DEATH_MAX)) death_scale = 0;
   if (massive && death_scale != null) death_scale = Math.max(DEATH_MIN, death_scale - 1);
 
   return {
@@ -90,7 +91,42 @@ function applyDeathSave(character, rolled) {
   };
 }
 
+// Пробудження на +3 (5.3.5): стани вище 5-го знижуються до 5-го, Втома
+// зростає на 1, якщо не перевищить 5-го; здоровʼя щонайменше 1.
+const WAKE_MAX_LEVEL = 5;
+
+function wakeFields(character) {
+  const conditions = (character.conditions || []).map((c) => ({
+    ...c, level: Math.min(WAKE_MAX_LEVEL, c.type === 'fatigue' ? c.level + 1 : c.level),
+  }));
+  if (!conditions.some((c) => c.type === 'fatigue')) conditions.unshift({ type: 'fatigue', level: 1 });
+  return { conditions, current_hp: Math.max(1, toInt(character.current_hp)) };
+}
+
+// Допомога союзника (5.3.3): +1 на шкалі. null — персонаж не непритомний.
+function applyDeathAssist(character) {
+  const scale_before = character.death_scale == null ? null : toInt(character.death_scale);
+  if (!isUnconscious(scale_before)) return null;
+  const death_scale = Math.min(DEATH_MAX, scale_before + 1);
+  return { death_scale, death_scale_before: scale_before, awake: death_scale >= DEATH_MAX };
+}
+
+// Передсмертний героїзм (5.4) доступний раз до повноцінного відпочинку.
+const canStartHeroism = (character) => isUnconscious(
+  character.death_scale == null ? null : toInt(character.death_scale)
+) && !character.death_heroism_used;
+
+// Після його ходу: Втома 6-го рівня, маркер на −2.
+function heroismEndFields(character) {
+  const rest = (character.conditions || []).filter((c) => c.type !== 'fatigue');
+  const fatigue = (character.conditions || []).find((c) => c.type === 'fatigue')?.level ?? 0;
+  return {
+    conditions: [{ type: 'fatigue', level: Math.max(6, fatigue) }, ...rest],
+    death_scale: -2,
+  };
+}
+
 module.exports = {
-  applyDamage, applyDeathSave,
+  applyDamage, applyDeathSave, applyDeathAssist, wakeFields, canStartHeroism, heroismEndFields,
   TRAUMA_SHARE, MASSIVE_SHARE, DEATH_SAVE_SUCCESS,
 };

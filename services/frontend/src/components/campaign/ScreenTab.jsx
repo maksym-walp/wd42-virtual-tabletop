@@ -256,7 +256,7 @@ function Statblock({ entry, sheet, failed, onInspirationChange }) {
       <div className="flex shrink-0 items-center gap-2">
         {entry.is_private && <Lock size={14} className="text-text-dim" aria-label="Приватний персонаж" />}
         {sheet && (
-          <InspirationControl held={!sheet.character.inspiration_used} die={inspirationDie} onChange={onInspirationChange} />
+          <InspirationControl held={!sheet.character.inspiration_used} die={sheet.character.game_inspiration_die ?? inspirationDie} onChange={onInspirationChange} />
         )}
       </div>
     </div>

@@ -10,6 +10,7 @@ import mediaApi, { MAX_UPLOAD_BYTES, ACCEPTED_IMAGE_TYPES } from '../api/media';
 import NodeGrantsPicker from '../components/NodeGrantsPicker';
 import NodeSpellAccessPicker from '../components/NodeSpellAccessPicker';
 import CastSkillOptionsPicker from '../components/CastSkillOptionsPicker';
+import NodeInspirationPicker, { NodeInspirationList } from '../components/NodeInspirationPicker';
 import NodeModifiersPicker, { NodeModifierList } from '../components/NodeModifiersPicker';
 import useMagicForms from '../hooks/useMagicForms';
 import { downloadJsonFile } from '../utils/downloadJson';
@@ -379,7 +380,7 @@ export default function SkillTree() {
     setNodeForm({
       title: '', description: '', icon: '', cost: 1,
       enableNarrative: false, narrative_condition: [],
-      effect: [], modifiers: [], grants: [], unlocks_complexity: null, cast_skill_options: [],
+      effect: [], modifiers: [], grants: [], unlocks_complexity: null, cast_skill_options: [], inspiration_grants: [],
       archetype: activeArchetype, require_both: false,
       pos_x: nextPosX, pos_y: 0,
       luck_max_bonus: 0, defense_bonus: 0,
@@ -395,7 +396,7 @@ export default function SkillTree() {
     setNodeForm({
       title: '', description: '', icon: '', cost: 1,
       enableNarrative: false, narrative_condition: [],
-      effect: [], modifiers: [], grants: [], unlocks_complexity: null, cast_skill_options: [],
+      effect: [], modifiers: [], grants: [], unlocks_complexity: null, cast_skill_options: [], inspiration_grants: [],
       archetype: activeArchetype, require_both: false,
       pos_x: nextPosX, pos_y: 0,
       luck_max_bonus: 0, defense_bonus: 0,
@@ -413,6 +414,7 @@ export default function SkillTree() {
       grants: (n.grants || []).map((g) => ({ item_kind: g.item_kind, item_id: g.item_id, mode: g.mode, form_key: g.form_key ?? null })),
       unlocks_complexity: n.unlocks_complexity ?? null,
       cast_skill_options: n.cast_skill_options || [],
+      inspiration_grants: n.inspiration_grants || [],
       archetype: n.archetype || activeArchetype,
       require_both: n.require_both || false,
       luck_max_bonus: n.luck_max_bonus ?? 0,
@@ -1238,6 +1240,12 @@ function NodePanel({ open, node, nodes, edges, level, isGM, grantCatalogs, onEdi
         </InfoBlock>
       )}
 
+      {node.inspiration_grants?.length > 0 && (
+        <InfoBlock label="Дає натхнення">
+          <NodeInspirationList grants={node.inspiration_grants} />
+        </InfoBlock>
+      )}
+
       {(node.luck_max_bonus > 0 || node.defense_bonus > 0) && (
         <InfoBlock label="Пасивні бонуси">
           <ul className="list-disc space-y-1 pl-4">
@@ -1590,6 +1598,17 @@ function NodeFormModal({ form, error, grantCatalogs, onChange, onSave, onClose }
               onChange={(cast_skill_options) => onChange((f) => ({ ...f, cast_skill_options }))}
             />
           </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-semibold uppercase tracking-wide text-text-dim">Дає натхнення</span>
+          <p className="text-xs text-text-dim">
+            Персонаж з цим вузлом може давати натхнення товаришам. Серед кількох вузлів одного виду діє найсильніший кубик.
+          </p>
+          <NodeInspirationPicker
+            value={form.inspiration_grants || []}
+            onChange={(inspiration_grants) => onChange((f) => ({ ...f, inspiration_grants }))}
+          />
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1.3fr]">

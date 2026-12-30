@@ -216,6 +216,41 @@ const campaignApi = {
   // незалежно (без спільного пулу шкоди, розділ 4.8.3):
   //   caster_id, spell: { id, name, form_key, form_label, skill_key, energy_cost, damage_die }
   //   targets: [{ target_id, hit: {total, natural, formula?}, dodge?, damage? }]
+  async endTurn(id, combatantId) {
+    const { data } = await api.post(`${BASE}/${id}/combat/end-turn`, { combatant_id: combatantId });
+    return data.combatant;
+  },
+
+  async combatAction(id, payload) {
+    const { data } = await api.post(`${BASE}/${id}/combat/action`, payload);
+    return data.combatant;
+  },
+
+  async combatReaction(id, payload) {
+    const { data } = await api.post(`${BASE}/${id}/combat/reaction`, payload);
+    return data.combatant;
+  },
+
+  async combatAssist(id, payload) {
+    const { data } = await api.post(`${BASE}/${id}/combat/assist`, payload);
+    return data;
+  },
+
+  async combatHeroism(id, combatantId, finish = false) {
+    const { data } = await api.post(`${BASE}/${id}/combat/heroism`, { combatant_id: combatantId, finish });
+    return data.combatant;
+  },
+
+  async combatManeuver(id, payload) {
+    const { data } = await api.post(`${BASE}/${id}/combat/maneuver`, payload);
+    return data; // { per_target: [{ target_id, success, hit, damage, ... }], actor }
+  },
+
+  async combatInspire(id, payload) {
+    const { data } = await api.post(`${BASE}/${id}/combat/inspire`, payload);
+    return data;
+  },
+
   async combatCast(id, payload) {
     const { data } = await api.post(`${BASE}/${id}/combat/cast`, payload);
     return data; // { energy, per_target: [{ target_id, outcome, dodge, log_entry, target, sheet }], caster }

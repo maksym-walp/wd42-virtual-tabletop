@@ -64,6 +64,38 @@ const CharacterSheetClient = {
     return request('POST', `/${characterId}/death-save`, { authorization, body: { rolled } });
   },
 
+  spendHeroic(authorization, characterId) {
+    return request('POST', `/${characterId}/heroic/spend`, { authorization });
+  },
+
+  // Пункт вдачі пройдисвіту за різноманітність дій у бою (7.3.1).
+  awardLuck(authorization, characterId) {
+    return request('POST', `/${characterId}/luck/award`, { authorization });
+  },
+
+  // → { result: { death_scale, awake, current_hp } }
+  deathAssist(authorization, characterId) {
+    return request('POST', `/${characterId}/death-assist`, { authorization });
+  },
+
+  startHeroism(authorization, characterId) {
+    return request('POST', `/${characterId}/heroism/start`, { authorization });
+  },
+
+  endHeroism(authorization, characterId) {
+    return request('POST', `/${characterId}/heroism/end`, { authorization });
+  },
+
+  // → { result: { kind, die, target_id } }
+  giveInspiration(authorization, giverId, body) {
+    return request('POST', `/${giverId}/inspiration/give`, { authorization, body });
+  },
+
+  // Маневр уперше вдався — далі без перешкоди (4.2).
+  masterAbility(authorization, characterId, abilityId) {
+    return request('PATCH', `/${characterId}/abilities/${abilityId}`, { authorization, body: { mastered: true } });
+  },
+
   // Витрата магічної енергії (розділ 9.1) — каст заклинання з трекера бою
   // (POST /:id/combat/cast). 400, якщо персонажу не вистачає енергії.
   // → { result: { magic_before, magic_after, spent }, character }

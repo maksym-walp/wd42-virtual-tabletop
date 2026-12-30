@@ -3,6 +3,7 @@ const NodeGrantModel = require('./node-grant.model');
 const { sanitizeComplexity } = require('./spell-access');
 const { sanitizeModifiers } = require('./node-modifier');
 const { sanitizeCastSkillOptions } = require('./node-cast-skill');
+const { sanitizeInspirationGrants } = require('./node-inspiration');
 
 // Every node carries its linked catalog entries / collections (see
 // node-grant.model.js) as a `grants` array, aggregated in one shot so the
@@ -42,7 +43,7 @@ const NodeModel = {
 
   async create({
     title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, require_both, is_root, grants,
-    unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus,
+    unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus, inspiration_grants,
   }) {
     const client = await pool.connect();
     try {
@@ -50,8 +51,8 @@ const NodeModel = {
       const { rows } = await client.query(
         `INSERT INTO skill_tree.nodes
            (title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, require_both, is_root,
-            unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+            unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus, inspiration_grants)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
          RETURNING id`,
         [
           title, description ?? null, icon ?? null, cost ?? 0, pos_x ?? 0, pos_y ?? 0,
@@ -61,6 +62,7 @@ const NodeModel = {
           JSON.stringify(sanitizeModifiers(modifiers)),
           JSON.stringify(sanitizeCastSkillOptions(cast_skill_options)),
           luck_max_bonus ?? 0, defense_bonus ?? 0,
+          JSON.stringify(sanitizeInspirationGrants(inspiration_grants)),
         ]
       );
       await NodeGrantModel.replaceForNode(client, rows[0].id, grants);
@@ -129,7 +131,7 @@ const NodeModel = {
 
   async update(id, {
     title, description, icon, cost, pos_x, pos_y, narrative_condition, effect, archetype, require_both, is_root, grants,
-    unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus,
+    unlocks_complexity, modifiers, cast_skill_options, luck_max_bonus, defense_bonus, inspiration_grants,
   }) {
     const client = await pool.connect();
     try {
@@ -145,6 +147,7 @@ const NodeModel = {
              cast_skill_options = CASE WHEN $17 THEN $18::jsonb ELSE cast_skill_options END,
              luck_max_bonus     = $19,
              defense_bonus      = $20,
+             inspiration_grants = CASE WHEN $21 THEN $22::jsonb ELSE inspiration_grants END,
              updated_at=NOW()
          WHERE id=$1
          RETURNING id`,
@@ -156,6 +159,7 @@ const NodeModel = {
           modifiers !== undefined, JSON.stringify(sanitizeModifiers(modifiers)),
           cast_skill_options !== undefined, JSON.stringify(sanitizeCastSkillOptions(cast_skill_options)),
           luck_max_bonus ?? 0, defense_bonus ?? 0,
+          inspiration_grants !== undefined, JSON.stringify(sanitizeInspirationGrants(inspiration_grants)),
         ]
       );
       if (!rows[0]) {

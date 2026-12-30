@@ -44,6 +44,15 @@ router.post('/:id/rest', wrap(RestController.rest));
 router.post('/:id/damage', wrap(CombatController.damage));
 router.post('/:id/magic/spend', wrap(CombatController.spendMagic));
 router.post('/:id/death-save', wrap(CombatController.deathSave));
+router.post('/:id/death-assist', wrap(CombatController.deathAssist));
+router.post('/:id/heroism/start', wrap(CombatController.startHeroism));
+router.post('/:id/heroism/end', wrap(CombatController.endHeroism));
+router.post('/:id/heroic/spend', wrap(CombatController.spendHeroic));
+router.post('/:id/luck/spend', wrap(CombatController.spendLuck));
+router.post('/:id/luck/award', wrap(CombatController.awardLuck));
+router.post('/:id/inspiration/spend', wrap(CombatController.spendInspiration));
+router.get('/:id/inspiration/targets', wrap(CombatController.inspirationTargets));
+router.post('/:id/inspiration/give',  wrap(CombatController.giveInspiration));
 
 // Skills
 router.get('/:id/skills',         wrap(SkillController.getAll));

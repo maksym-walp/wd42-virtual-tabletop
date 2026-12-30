@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import { MANEUVER_CHECK_LABEL } from '../constants/maneuvers';
+import { TARGET_LABELS } from '../constants/nodeModifiers';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import api from '../api/client';
@@ -175,6 +177,14 @@ export default function AbilityView() {
           <div className="grid grid-cols-2 gap-px border-b border-border bg-border">
             <SheetStat label="Тип" value={ability.is_maneuver ? 'Маневр' : 'Вміння'} />
             <SheetStat label="Тривалість" value={formatDuration(shown.duration_value, shown.duration_unit)} />
+            {ability.is_maneuver && (
+              <>
+                <SheetStat label="Вартість" value={`${shown.action_cost ?? ability.action_cost ?? 1} д.`} />
+                <SheetStat label="Шкода" value={shown.damage_die ? `${shown.damage_dice_count ?? 1}${shown.damage_die}` : '—'} />
+                <SheetStat label="Перевірка" value={MANEUVER_CHECK_LABEL[ability.maneuver_check] ?? '—'} />
+                <SheetStat label="Навички" value={[ability.maneuver_skill, ability.resist_skill].filter(Boolean).map((k) => TARGET_LABELS[k] ?? k).join(' → ') || '—'} />
+              </>
+            )}
           </div>
 
           {shown.components?.length > 0 && (

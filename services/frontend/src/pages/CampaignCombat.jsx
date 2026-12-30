@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
-import { Eye, EyeOff, Trash2, Plus, Minus, Upload, User, Heart, Tag, FileText, Footprints, Dices, Swords, Skull, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, Trash2, Plus, Minus, Upload, User, Heart, Tag, FileText, Footprints, Dices, Swords, Skull, Sparkles, Flame, Zap } from 'lucide-react';
 import campaignApi from '../api/campaigns';
 import characterApi from '../api/characterSheet';
 import npcsApi from '../api/npcs';
@@ -17,6 +17,13 @@ import { combatantProfile, combatantWeapons } from '../utils/combatantProfile';
 import { repeatAttackDisadvantage } from '../utils/actionRepeat';
 import { SKILL_TARGETS, modifierLabel } from '../constants/nodeModifiers';
 import CombatCastSheet from '../components/CombatCastSheet';
+import ManeuverSheet from '../components/combat/ManeuverSheet';
+import { INSPIRATION_LABEL } from '../constants/inspiration';
+import TurnBar from '../components/combat/TurnBar';
+import useRollDecision from '../components/combat/useRollDecision';
+import {
+  attackCost, canReact, combatEffects, heroicAvailable, isDown, naturalD20,
+} from '../utils/combatState';
 import { effectChips, chipClass } from '../utils/effectChips';
 import { formatCheck } from '../components/character/RestControls';
 import { useDice } from '../context/DiceContext';
@@ -122,6 +129,12 @@ function applyHpInput(raw, { health, temp_hp, max_health }) {
   return { health: Math.max(0, curHealth - remaining), temp_hp: curTemp - fromTemp };
 }
 
+// Ініціатива: кубик за рівнем Спритності (4.1); без нього — d20 з профілю.
+async function initiativeFormula(combatant, sheet) {
+  const profile = await combatantProfile(combatant, sheet, 'initiative');
+  return buildRollFormula({ ...profile, withD20: !profile.die }) ?? '1d4';
+}
+
 // ================================================================
 // Іконки заголовків таблиці. Lucide не має "нагрудника" чи "щита з
 // ухиленою стрілою" — тому це власні SVG у тому ж стилі (24x24,
@@ -194,6 +207,7 @@ export default function CombatTab({ campaignId, isGm, characters, version }) {
   // Журнал бою: кожен автоматичний кидок пояснює себе тому, кого він
   // стосується — навіть якщо кидав хтось інший за іншим екраном.
   const [log, setLog] = useState([]);
+  const { roll: rollDice } = useDice();
 
   const load = useCallback(() => (
     campaignApi.getCombat(campaignId)
@@ -241,12 +255,42 @@ export default function CombatTab({ campaignId, isGm, characters, version }) {
   }
 
   const visible = isGm ? combatants : filterForPlayers(combatants);
-  const notActed = visible.filter((c) => !c.has_acted_this_round);
-  const acted = visible.filter((c) => c.has_acted_this_round);
+  // Поточний комбатант уже позначений як «походив» (це робиться на початку
+  // ходу), але поки його хід триває, він стоїть першим, а не в наступному раунді.
+  const isTurn = (c) => c.id === scene.current_combatant_id;
+  const notActed = [...visible.filter(isTurn), ...visible.filter((c) => !isTurn(c) && !c.has_acted_this_round)];
+  const acted = visible.filter((c) => !isTurn(c) && c.has_acted_this_round);
 
   // Чиї це персонажі — визначає, чи бачить гравець "розумне" поле ХП і
   // кубики ініціативи/захисту для конкретного рядка (лише для своїх).
   const myCharacterIds = new Set(characters.filter((c) => c.is_mine).map((c) => c.character_id));
+
+  const currentId = scene.current_combatant_id ?? null;
+  const current = visible.find((c) => c.id === currentId) ?? null;
+  const withoutInitiative = combatants.filter((c) => c.initiative == null);
+
+  // Кидає ініціативу всім, у кого її ще немає, по черзі — кожен кидок
+  // потрапляє в історію кубиків і журнал бою.
+  const handleRollAll = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      for (const combatant of withoutInitiative) {
+        const sheet = combatant.character_id ? effectsById[combatant.character_id] : null;
+        const formula = await initiativeFormula(combatant, sheet);
+        const result = await rollDice(formula);
+        await campaignApi.updateCombatant(campaignId, combatant.id, { initiative: result.total });
+        await campaignApi.addCombatLogEntry(campaignId, {
+          combatant_id: combatant.id, kind: 'initiative', payload: { formula, total: result.total },
+        }).catch(() => {});
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Не вдалося кинути ініціативу');
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  };
 
   const handleNextTurn = async () => {
     setBusy(true);
@@ -332,6 +376,11 @@ export default function CombatTab({ campaignId, isGm, characters, version }) {
                 <Button size="sm" onClick={handleNewScene} disabled={busy}>Почати новий бій</Button>
               ) : (
                 <>
+                  {withoutInitiative.length > 0 && (
+                    <Button size="sm" variant="ghost" onClick={handleRollAll} disabled={busy}>
+                      <Dices size={14} /> Ініціатива всім
+                    </Button>
+                  )}
                   <Button size="sm" variant="ghost" onClick={handleNextTurn} disabled={busy || notActed.length === 0}>
                     Наступний хід &gt;
                   </Button>
@@ -362,7 +411,24 @@ export default function CombatTab({ campaignId, isGm, characters, version }) {
         />
       )}
 
+      {!scene.ended_at && combatants.length > 0 && (
+        <TurnBar
+          key={currentId ?? 'none'}
+          campaignId={campaignId}
+          scene={scene}
+          combatant={current}
+          sheet={current?.character_id ? effectsById[current.character_id] : null}
+          isGm={isGm}
+          isMine={!!current?.character_id && myCharacterIds.has(current.character_id)}
+          combatants={visible}
+          effectsById={effectsById}
+          onChanged={load}
+        />
+      )}
+
       <CombatantsTable
+        round={scene.round_number}
+        currentId={currentId}
         notActed={notActed}
         acted={acted}
         isGm={isGm}
@@ -395,6 +461,38 @@ const LOG_KIND_LABEL = {
   attack: 'Атака', dodge: 'Ухилення', initiative: 'Ініціатива',
   death_save: 'Рятівний кидок', damage: 'Шкода',
 };
+
+// Підсумок по цілі в записах чарування й маневру.
+const outcomeDetails = (p) => [
+  p.difficulty != null ? `складність ${p.difficulty}` : null,
+  p.actor_roll ? `кидок ${p.actor_roll.total}` : null,
+  p.target_roll ? `кидок цілі ${p.target_roll.total}` : null,
+  p.hit?.total_defense != null ? `${p.actor_roll ? 'проти захисту' : `влучання ${p.hit.total} проти захисту`} ${p.hit.total_defense}` : null,
+  p.dodge ? `ухилення ${p.dodge.rolled}` : null,
+  p.damage?.hp_damage != null ? `шкода ${p.damage.hp_damage} ХП` : null,
+].filter(Boolean).join('; ');
+
+const ACTION_LABEL = {
+  move: 'переміщення', interact: 'взаємодія з оточенням', help: 'допомога союзнику',
+  maneuver: 'маневр', other: 'інша дія',
+};
+
+// Записи без кидка: дія, допомога, героїзм, вдача й натхнення.
+function logText(entry, p) {
+  if (entry.kind === 'action') {
+    return `${ACTION_LABEL[p.type] ?? p.type}${p.heroic ? ' (героїчна дія)' : ` · ${p.cost} д.`}`;
+  }
+  if (entry.kind === 'assist') {
+    return `допомагає ${entry.target_name || '—'}: маркер ${p.death_scale}${p.awake ? ' — отямився' : ''}`;
+  }
+  if (entry.kind === 'heroism') return p.finish ? 'героїзм минув — знову непритомність' : 'Передсмертний героїзм!';
+  if (entry.kind === 'luck') {
+    return p.source === 'luck' ? `вдача: на d20 було ${p.from}, перекид ${p.rolled}, лишилося ${Math.max(p.from, p.rolled)}`
+      : `${(INSPIRATION_LABEL[p.kind] ?? '').toLowerCase()} натхнення +${p.rolled}`.trim();
+  }
+  if (entry.kind === 'dodge' && p.reaction) return 'реакція';
+  return null;
+}
 
 function CombatLog({ entries = [] }) {
   const [open, setOpen] = useState(true);
@@ -452,6 +550,36 @@ function LogLine({ entry }) {
     );
   }
 
+  if (entry.kind === 'cast' || entry.kind === 'maneuver') {
+    const cast = entry.kind === 'cast';
+    const ok = cast ? p.hit?.hit : p.success;
+    return (
+      <div className="flex flex-col">
+        <span className="text-text">
+          <strong>{actor}</strong> {cast ? 'чарує' : 'виконує'} «{(cast ? p.spell?.name : p.ability?.name) ?? '—'}»
+          {entry.target_name ? <> на <strong>{entry.target_name}</strong></> : null}
+          {': '}
+          <span className={ok ? 'font-semibold text-sage' : 'font-semibold text-danger'}>
+            {cast ? (ok ? 'влучив' : 'промах') : (ok ? 'вдалося' : 'не вдалося')}
+          </span>
+          {p.heroic ? ' (героїчна дія)' : ''}
+        </span>
+        <span className="text-xs text-text-dim">{outcomeDetails(p)}</span>
+        {p.sheet?.massive && <span className="text-xs font-semibold text-danger">масивна шкода — падіння з провалом</span>}
+        {p.sheet?.trauma_suggested && <span className="text-xs font-semibold text-gold">можлива Травма</span>}
+      </div>
+    );
+  }
+
+  if (entry.kind === 'inspiration') {
+    return (
+      <span className="text-text">
+        <strong>{actor}</strong> дає {(INSPIRATION_LABEL[p.kind] ?? '').toLowerCase()} натхнення {p.die} —{' '}
+        <strong>{entry.target_name || '—'}</strong>
+      </span>
+    );
+  }
+
   if (entry.kind === 'death_save') {
     return (
       <div className="flex flex-col">
@@ -468,6 +596,9 @@ function LogLine({ entry }) {
       </div>
     );
   }
+
+  const text = logText(entry, p);
+  if (text) return <span className="text-text"><strong>{actor}</strong> — {text}</span>;
 
   return (
     <div className="flex flex-col">
@@ -514,12 +645,18 @@ function EndCombatSummary({ summary, onClose }) {
 // Бейджі ефектів станів біля персонажа-комбатанта (лише бойові).
 const COMBAT_CHIP_KEYS = new Set(['dead', 'unconscious', 'initiative', 'actions', 'reactions', 'heroic']);
 
-function CombatEffectBadges({ effects }) {
+function CombatEffectBadges({ effects, combatant, sheet }) {
   const chips = effectChips(effects).filter((chip) => COMBAT_CHIP_KEYS.has(chip.key));
-  if (!chips.length) return null;
+  const scale = effects?.unconscious ? sheet?.death_scale : null;
+  const heroism = !!combatant?.heroism_active;
+  if (!chips.length && scale == null && !heroism) return null;
   return (
     <div className="mt-1 flex flex-wrap gap-1">
       {chips.map((chip) => <span key={chip.key} className={chipClass(chip.tone)}>{chip.text}</span>)}
+      {scale != null && (
+        <span className={chipClass('danger')}>Шкала смерті {scale > 0 ? `+${scale}` : scale} (−3…+3)</span>
+      )}
+      {heroism && <span className={chipClass('danger')}>Героїзм: атакувати лише реакцією</span>}
     </div>
   );
 }
@@ -557,7 +694,7 @@ function NoSceneYetGm({ campaignId, onCreated }) {
 // роздільник / "вже походили цього раунду".
 // ================================================================
 
-function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myCharacterIds, effectsById = {}, combatants = [] }) {
+function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myCharacterIds, effectsById = {}, combatants = [], round, currentId }) {
   if (notActed.length === 0 && acted.length === 0) {
     return (
       <EmptyState title="У бою ще немає комбатантів">
@@ -586,6 +723,7 @@ function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myChara
               isMine={!!c.character_id && myCharacterIds.has(c.character_id)}
               sheet={c.character_id ? effectsById[c.character_id] : null}
               targets={combatants}
+              effectsById={effectsById} round={round} isCurrent={c.id === currentId}
             />
           ))}
           {acted.length > 0 && (
@@ -601,20 +739,13 @@ function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myChara
               isMine={!!c.character_id && myCharacterIds.has(c.character_id)}
               sheet={c.character_id ? effectsById[c.character_id] : null}
               targets={combatants}
+              effectsById={effectsById} round={round} isCurrent={c.id === currentId}
             />
           ))}
         </tbody>
       </table>
     </div>
   );
-}
-
-// Натуральна грань d20 у відповіді dice-roller: у простій групі це
-// rolls[0], у обгорнутій (перевага/перешкода) — залишене значення.
-function naturalD20(roll) {
-  const d20 = roll?.groups?.find((g) => g.sides === 20);
-  if (!d20) return null;
-  return d20.type === 'dice' ? d20.rolls?.[0] ?? null : d20.dice?.[0]?.kept ?? null;
 }
 
 // ================================================================
@@ -627,7 +758,7 @@ function naturalD20(roll) {
 // і показується гравцеві.
 // ================================================================
 
-function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, onDone }) {
+function AttackSheet({ attacker, targets, campaignId, sheet, effectsById, round, isGm, onClose, onDone }) {
   const { roll: rollDice, rolling } = useDice();
   const [weapons, setWeapons] = useState([]);
   const [weaponId, setWeaponId] = useState('');
@@ -637,6 +768,9 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [heroic, setHeroic] = useState(false);
+  const [dodgeOn, setDodgeOn] = useState(true);
+  const decision = useRollDecision({ campaignId, combatant: attacker, sheet });
 
   useEffect(() => {
     let alive = true;
@@ -663,14 +797,22 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
     ...weaponMods.filter((m) => m.situational),
   ];
 
-  const canAttack = !!targetId && (!needsSkillChoice || !!skillKey) && !busy && !rolling;
+  const target = targets.find((t) => t.id === targetId) ?? null;
+  const targetSheet = target?.character_id ? effectsById[target.character_id] : null;
+  const targetDown = !!target && isDown(target, targetSheet);
+  const mayDodge = !!target && canReact(target, targetSheet, round);
+  // Героїчна дія не списує звичайних і повторенням не вважається (4.11).
+  const cost = attackCost(sheet);
+  const left = (combatEffects(attacker, sheet)?.actions_per_turn ?? 3) - (attacker.actions_used ?? 0);
+  const overspent = !heroic && cost > left;
+
+  const canAttack = !!targetId && (!needsSkillChoice || !!skillKey) && !busy && !rolling
+    && (!overspent || isGm);
 
   const handleAttack = async () => {
     setError('');
     setBusy(true);
     try {
-      const target = targets.find((t) => t.id === targetId);
-
       // Режим влучання: профіль дерева й станів + перешкода за неосвоєну
       // зброю (4.2) + перешкода за повторення тієї самої дії (4.10).
       const factors = [];
@@ -678,7 +820,7 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
       if (attackProfile?.mode && attackProfile.mode !== 'normal') factors.push(attackProfile.mode);
       if (weapon && weapon.mastered === false) { factors.push('dis'); notes.push('неосвоєна зброя'); }
       const repeats = (attacker.actions_log ?? []).filter((a) => a === 'attack').length;
-      const repeatPenalty = repeatAttackDisadvantage(repeats, sheet?.archetype);
+      const repeatPenalty = heroic ? null : repeatAttackDisadvantage(repeats, sheet?.archetype);
       if (repeatPenalty) { factors.push(repeatPenalty); notes.push('повторення дії'); }
       const skillProfile = usedSkill ? await combatantProfile(attacker, sheet, usedSkill) : null;
       if (skillProfile?.mode && skillProfile.mode !== 'normal') factors.push(skillProfile.mode);
@@ -698,17 +840,21 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
         notes.push(`${mod.source}: ${modifierLabel({ ...mod, target: 'attack' })}`);
       }
 
-      const mode = mergeRollModes(factors);
+      // По непритомному — з перевагою (5.3.4). Під час Передсмертного
+      // героїзму перевага на все й жодних штрафів (5.4).
+      if (targetDown) { factors.push('adv'); notes.push('непритомна ціль'); }
+      if (attacker.heroism_active) notes.length = 0;
+      const mode = attacker.heroism_active ? 'adv' : mergeRollModes(factors);
       const bonus = (attackProfile?.bonus ?? 0) + (skillProfile?.bonus ?? 0) + flat;
 
       const hitFormula = buildRollFormula({ die: hitDie, mode, bonus, withD20: true });
-      const hitRoll = await rollDice(hitFormula);
-      const natural = naturalD20(hitRoll);
+      const hit = await decision.ask(await rollDice(hitFormula));
+      notes.push(...hit.notes);
 
       // Ціль тримала реакцію — кидаємо за неї ухилення (лише кубик, 4.5.1).
       let dodge = null;
-      if (target?.reaction_reserved) {
-        const dodgeProfile = await combatantProfile(target, null, 'evasion');
+      if (mayDodge && dodgeOn) {
+        const dodgeProfile = await combatantProfile(target, targetSheet, 'evasion');
         const dodgeFormula = buildRollFormula({ ...dodgeProfile, withD20: false });
         if (dodgeFormula) {
           const dodgeRoll = await rollDice(dodgeFormula);
@@ -725,8 +871,10 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
       const payload = await campaignApi.combatAttack(campaignId, {
         attacker_id: attacker.id,
         target_id: targetId,
-        hit: { total: hitRoll.total, natural, formula: hitFormula },
+        hit: { total: hit.total, natural: hit.natural, formula: hitFormula },
         dodge,
+        heroic,
+        action_cost: cost,
         damage: { total: damageRoll.total, formula: damageFormula },
         weapon: {
           name: weapon?.name ?? 'Імпровізована зброя',
@@ -808,6 +956,25 @@ function AttackSheet({ attacker, targets, campaignId, sheet, effects, onClose, o
           </div>
         )}
 
+        {mayDodge && !result && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-text">
+            <input type="checkbox" checked={dodgeOn} onChange={(e) => setDodgeOn(e.target.checked)} />
+            Ціль ухиляється (її реакція)
+          </label>
+        )}
+        {heroicAvailable(sheet) && !result && (
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-text">
+            <input type="checkbox" checked={heroic} onChange={(e) => setHeroic(e.target.checked)} />
+            Героїчна дія (лишилося {sheet.heroic_left})
+          </label>
+        )}
+        {!result && (
+          <p className={`m-0 text-xs ${overspent ? 'font-semibold text-danger' : 'text-text-dim'}`}>
+            Вартість: {heroic ? 'героїчна дія' : `${cost} д.`}{overspent ? ` — дій лишилося ${Math.max(0, left)}` : ''}
+          </p>
+        )}
+
+        {decision.element}
         {error && <p className="text-sm font-semibold text-danger">{error}</p>}
 
         {result ? <AttackResult result={result} onClose={onClose} /> : (
@@ -851,7 +1018,7 @@ function AttackResult({ result, onClose }) {
           Удар від половини максимуму здоровʼя — майстер може додати рівень Травми
         </p>
       )}
-      {result.notes?.length > 0 && <p className="text-xs text-text-dim">Перешкода: {result.notes.join(', ')}</p>}
+      {result.notes?.length > 0 && <p className="text-xs text-text-dim">Умови кидка: {result.notes.join(', ')}</p>}
       <Button variant="ghost" onClick={onClose}>Закрити</Button>
     </div>
   );
@@ -934,6 +1101,15 @@ function ActionsCell({ row }) {
           <Sparkles size={14} />
         </button>
       )}
+      {row.canRoll && row.hasManeuvers && !row.isUnconscious && (
+        <button
+          type="button" onClick={row.onManeuver}
+          title="Маневр: застосувати вміння в бою"
+          className="inline-flex items-center justify-center text-accent hover:text-text"
+        >
+          <Zap size={14} />
+        </button>
+      )}
       {row.canRoll && row.isCharacter && row.isUnconscious && (
         <button
           type="button" onClick={row.onDeathSave} disabled={row.rolling}
@@ -943,19 +1119,32 @@ function ActionsCell({ row }) {
           <Skull size={14} />
         </button>
       )}
+      {row.canRoll && row.isCharacter && row.canHeroism && (
+        <button
+          type="button" onClick={row.onHeroism}
+          title={row.heroismActive ? 'Завершити героїчний хід: знову непритомність' : 'Передсмертний героїзм: піднятися на один хід'}
+          className={`inline-flex items-center justify-center ${row.heroismActive ? 'text-danger' : 'text-gold'}`}
+        >
+          <Flame size={14} />
+        </button>
+      )}
       {row.attackSheet}
       {row.castSheet}
+      {row.maneuverSheet}
     </div>
   );
 }
 
 
-function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, sheet, targets = [] }) {
+function CombatantRow({
+  combatant, isGm, isMine, campaignId, onChanged, dimmed, sheet, targets = [], effectsById = {}, round, isCurrent,
+}) {
   const rowRef = useRef(null);
-  const effects = sheet?.effects ?? null;
+  const effects = combatEffects(combatant, sheet);
   const [local, setLocal] = useState(combatant);
   const [attackOpen, setAttackOpen] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
+  const [maneuverOpen, setManeuverOpen] = useState(false);
   // null — не в режимі редагування: поле показує реальне поточне ХП з `local`.
   // Рядок (навіть порожній) — чернетка вводу: користувач саме зараз друкує.
   const [hpDraft, setHpDraft] = useState(null);
@@ -975,7 +1164,8 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
   const canRoll = isGm || isMine; // кубики ініціативи/захисту — свій персонаж або GM
   // Непритомність — з обчислених ефектів листа (шкала смерті −2…+2).
   const isUnconscious = !!effects?.unconscious;
-  const rowClass = `border-b border-border last:border-0 ${dimmed ? 'opacity-60' : ''}`;
+  const rowClass = `border-b border-border last:border-0 ${isCurrent ? 'bg-accent/10' : dimmed ? 'opacity-60' : ''}`;
+  const reactionReady = canReact(combatant, sheet, round);
   const cellClass = 'px-3 py-2 align-top';
 
   const commit = async (key) => {
@@ -1019,23 +1209,34 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
   const stepHp = (delta) => applyAndSyncHp(delta > 0 ? '+1' : '-1');
 
   // Ухилення в бою — це реакція: кидається ЛИШЕ кубик-модифікатор навички,
-  // без d20 (4.5.1), а результат стає активним захистом. Кубик бере або
-  // лист персонажа (roll_profiles, уже з урахуванням станів і дерева), або
-  // стат-блок НІПа. Запис у журнал — щоб ціль бачила, звідки взявся захист.
+  // без d20 (4.5.1), а результат стає активним захистом. Бекенд списує
+  // реакцію, знімає ініціативу й пише журнал.
   const rollEvasion = async () => {
     try {
       const profile = await combatantProfile(combatant, sheet, 'evasion');
       if (profile.disabled) return;
       // Втома 1 робить реакції складнішими (5.2.1) — і ухилення теж.
-      const mode = effects?.reactions === 'dis'
+      let mode = effects?.reactions === 'dis'
         ? mergeRollModes([profile.mode ?? 'normal', 'dis'])
         : (profile.mode ?? 'normal');
-      const formula = buildRollFormula({ ...profile, mode, withD20: false }) ?? '1d20';
-      const result = await rollDice(formula);
-      await handleDiceResult('active_defense', result);
-      await logEntry('dodge', { formula, total: result.total, active_defense: result.total });
-    } catch {
-      // помилка кидка або завантаження навички — нічого не зберігаємо
+      if (combatant.heroism_active) mode = 'adv';
+      const formula = buildRollFormula({ ...profile, mode, withD20: false });
+      const total = formula ? (await rollDice(formula)).total : 0;
+      await campaignApi.combatReaction(campaignId, {
+        combatant_id: combatant.id, active_defense: total, formula,
+      });
+      onChanged();
+    } catch (err) {
+      window.alert(err.response?.data?.message || 'Не вдалося кинути ухилення');
+    }
+  };
+
+  const toggleHeroism = async () => {
+    try {
+      await campaignApi.combatHeroism(campaignId, combatant.id, !!combatant.heroism_active);
+      onChanged();
+    } catch (err) {
+      window.alert(err.response?.data?.message || 'Не вдалося застосувати героїзм');
     }
   };
 
@@ -1043,8 +1244,7 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
   // зсуває її числом — воно вже всередині профілю.
   const rollInitiative = async () => {
     try {
-      const profile = await combatantProfile(combatant, sheet, 'initiative');
-      const formula = buildRollFormula({ ...profile, withD20: profile.die ? false : true }) ?? '1d4';
+      const formula = await initiativeFormula(combatant, sheet);
       const result = await rollDice(formula);
       await handleDiceResult('initiative', result);
       await logEntry('initiative', { formula, total: result.total });
@@ -1058,7 +1258,10 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
   const rollDeathSave = async () => {
     try {
       const result = await rollDice('1d12');
-      const { result: saved } = await characterApi.deathSave(combatant.character_id, result.total);
+      const { result: saved, character } = await characterApi.deathSave(combatant.character_id, result.total);
+      if (saved.awake) {
+        await campaignApi.updateCombatant(campaignId, combatant.id, { health: character.current_hp });
+      }
       await logEntry('death_save', {
         formula: '1d12', total: result.total, success: saved.success,
         death_scale: saved.death_scale, awake: saved.awake, dead: saved.dead,
@@ -1102,6 +1305,23 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
     onSet: setActions, onToggleReaction: () => toggleReaction(),
     onAttack: () => setAttackOpen(true), onDeathSave: rollDeathSave,
     onCast: () => setCastOpen(true),
+    hasManeuvers: !!sheet?.maneuvers?.length,
+    onManeuver: () => setManeuverOpen(true),
+    maneuverSheet: maneuverOpen ? (
+      <ManeuverSheet
+        actor={local}
+        targets={targets}
+        campaignId={campaignId}
+        sheet={sheet}
+        effectsById={effectsById}
+        round={round}
+        isGm={isGm}
+        onClose={() => setManeuverOpen(false)}
+        onDone={onChanged}
+      />
+    ) : null,
+    canHeroism: !!combatant.heroism_active || (isUnconscious && !sheet?.death_heroism_used),
+    heroismActive: !!combatant.heroism_active, onHeroism: toggleHeroism,
     // Панелі атаки й каста живуть у цій же комірці — так вони є в обох
     // варіантах рядка (ГМ і гравця), не дублюючи розмітку.
     attackSheet: attackOpen ? (
@@ -1110,7 +1330,9 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
         targets={targets}
         campaignId={campaignId}
         sheet={sheet}
-        effects={effects}
+        effectsById={effectsById}
+        round={round}
+        isGm={isGm}
         onClose={() => setAttackOpen(false)}
         onDone={onChanged}
       />
@@ -1121,6 +1343,9 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
         targets={targets}
         campaignId={campaignId}
         sheet={sheet}
+        effectsById={effectsById}
+        round={round}
+        isGm={isGm}
         onClose={() => setCastOpen(false)}
         onDone={onChanged}
       />
@@ -1187,7 +1412,7 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
       <tr ref={rowRef} className={rowClass}>
         <td className={cellClass}>
           <span className="text-text">{combatant.name}</span>
-          <CombatEffectBadges effects={effects} />
+          <CombatEffectBadges effects={effects} combatant={combatant} sheet={sheet} />
         </td>
         <td className={cellClass}>
           {isMine ? (
@@ -1217,8 +1442,8 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
               <button
                 type="button"
                 onClick={rollEvasion}
-                disabled={diceRolling}
-                title="Кинути ухилення (1d20 + модифікатор навички)"
+                disabled={diceRolling || !reactionReady}
+                title={reactionReady ? 'Ухилення — реакція (кубик навички)' : 'Реакція недоступна: немає залишеної дії або її вже використано'}
                 className="inline-flex items-center justify-center gap-1 text-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Dices size={14} />
@@ -1304,7 +1529,7 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
         ) : (
           <span className="text-text">{combatant.name}</span>
         )}
-        <CombatEffectBadges effects={effects} />
+        <CombatEffectBadges effects={effects} combatant={combatant} sheet={sheet} />
       </td>
       <td className={cellClass}>
         {canEditFully && isNpc ? (
@@ -1334,8 +1559,8 @@ function CombatantRow({ combatant, isGm, isMine, campaignId, onChanged, dimmed, 
             <button
               type="button"
               onClick={rollEvasion}
-              disabled={diceRolling}
-              title="Кинути ухилення (1d20 + модифікатор навички)"
+              disabled={diceRolling || !reactionReady}
+              title={reactionReady ? 'Ухилення — реакція (кубик навички)' : 'Реакція недоступна: немає залишеної дії або її вже використано'}
               className="inline-flex items-center justify-center gap-1 text-accent cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Dices size={14} />

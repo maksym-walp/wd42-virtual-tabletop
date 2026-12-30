@@ -39,10 +39,15 @@ const AbilityController = {
 
   async patch(req, res) {
     if (!await authorizeCharacterWrite(req, res)) return;
-    const { form_tier } = req.body;
-    const resolved = await resolveAbilityForms(req.params.id, req.params.abilityId, { form_tier });
+    const { form_tier, mastered } = req.body;
+    // Без form_tier форму не чіпаємо (напр. позначка освоєння з трекера бою).
+    const resolved = form_tier === undefined
+      ? {} : await resolveAbilityForms(req.params.id, req.params.abilityId, { form_tier });
     if (resolved.error) return res.status(400).json({ message: resolved.error });
-    const updated = await AbilityModel.patch(req.params.id, req.params.abilityId, { form_tier: resolved.form_tier });
+    const updated = await AbilityModel.patch(req.params.id, req.params.abilityId, {
+      form_tier: resolved.form_tier,
+      mastered: typeof mastered === 'boolean' ? mastered : undefined,
+    });
     if (!updated) return res.status(404).json({ message: 'Вміння не знайдено в листі' });
     res.json({ ability: updated });
   },

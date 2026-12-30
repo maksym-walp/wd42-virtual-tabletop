@@ -11,6 +11,7 @@ export { DURATION_UNITS, formatDuration };
 // властивості вміння загалом.
 export const ABILITY_FORM_FIELDS = [
   'duration_value', 'duration_unit', 'components', 'mechanical_desc', 'narrative_desc', 'lore_creator', 'lore_creator_npc_id',
+  'action_cost', 'damage_die', 'damage_dice_count',
 ];
 
 export const pickAbilityFormFields = (source) => pickFields(ABILITY_FORM_FIELDS, source);

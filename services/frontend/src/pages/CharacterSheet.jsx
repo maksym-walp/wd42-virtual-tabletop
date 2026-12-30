@@ -38,6 +38,7 @@ import SmartTextReader from '../components/SmartTextReader';
 import { htmlToPreviewText } from '../utils/richText';
 import { raceLabel } from '../utils/characterRace';
 import RollButton from '../components/RollButton';
+import GiveInspiration from '../components/character/GiveInspiration';
 import ScopeFilter, { matchesScope } from '../components/ScopeFilter';
 import CanonBadge from '../components/CanonBadge';
 import { useDice } from '../context/DiceContext';
@@ -539,7 +540,10 @@ export default function CharacterSheet({ publicView = false }) {
   const luckMaxEffective = (c.luck_max ?? 0) + (effects?.luck_max_node_bonus ?? 0);
   const heroicTotal    = WISDOM_HEROIC[charLevels.wisdom];
   const heroicLeft     = heroicTotal - c.heroic_actions_used;
-  const gameInspirationDie = CHARISMA_INSPIRATION[charLevels.charisma];
+  // Виданий умінням кубик замінює кубик за Харизмою, доки його не витратили.
+  const gameInspirationDie = c.game_inspiration_die ?? CHARISMA_INSPIRATION[charLevels.charisma];
+  // Натхнення одноразове (1.3): після кидка кубик зникає.
+  const spendOnRoll = (patch) => (is_owner || is_gm ? () => patchCharacter(patch) : undefined);
 
   // Вдача пройдисвіта більше не окрема вкладка — трекер живе на вкладці
   // «Характеристики» (замість магічної енергії, яку прибрано звідти для всіх
@@ -702,6 +706,7 @@ export default function CharacterSheet({ publicView = false }) {
                           formula={dieFormula(gameInspirationDie)}
                           disabled={c.inspiration_used}
                           title={`Кинути ${gameInspirationDie} (ігрове натхнення)`}
+                          onResult={spendOnRoll({ inspiration_used: true })}
                           icon={false}
                           className="p-0 text-base font-bold disabled:line-through"
                         >
@@ -713,11 +718,18 @@ export default function CharacterSheet({ publicView = false }) {
                         <RollButton
                           formula={dieFormula(c.narrative_inspiration_die)}
                           title={`Кинути ${c.narrative_inspiration_die} (наративне натхнення)`}
+                          onResult={spendOnRoll({ narrative_inspiration_die: null })}
                           icon={false}
                           className="p-0 text-base font-bold"
                         >
                           {c.narrative_inspiration_die}
                         </RollButton>
+                      )}
+                      {c.combat_inspiration_die && <span className="text-text-dim">/</span>}
+                      {c.combat_inspiration_die && (
+                        <span className="text-base font-bold text-danger" title="Бойове натхнення — використовується в бою">
+                          {c.combat_inspiration_die}
+                        </span>
                       )}
                     </span>
                   }
@@ -732,6 +744,7 @@ export default function CharacterSheet({ publicView = false }) {
                     </button>
                   )}
                 />
+                {(is_owner || is_gm) && <GiveInspiration characterId={id} />}
                 {c.archetype === 'rogue' && (
                   <BannerBox
                     label="ВДАЧА"
@@ -994,7 +1007,7 @@ export default function CharacterSheet({ publicView = false }) {
 
       {editingInspiration && (
         <Sheet open onClose={() => setEditingInspiration(false)} title="Натхнення">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <SectionTitle>Ігрове</SectionTitle>
               <p className="mb-3 text-2xl font-bold text-gold">{gameInspirationDie}</p>
@@ -1009,7 +1022,7 @@ export default function CharacterSheet({ publicView = false }) {
             </div>
             <div>
               <SectionTitle>Наративне</SectionTitle>
-              <p className="mb-3 text-xs text-text-dim">Кубик, який видав майстер за відігрування.</p>
+              <p className="mb-3 text-xs text-text-dim">Лише поза боєм.</p>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   className={`rounded border px-2.5 py-1.5 text-sm ${!c.narrative_inspiration_die ? 'border-accent bg-accent/10 text-accent' : 'border-border text-text-dim'}`}
@@ -1020,6 +1033,23 @@ export default function CharacterSheet({ publicView = false }) {
                     key={die}
                     className={`rounded border px-2.5 py-1.5 text-sm font-semibold ${c.narrative_inspiration_die === die ? 'border-accent bg-accent/10 text-accent' : 'border-border text-text-dim'}`}
                     onClick={() => patchCharacter({ narrative_inspiration_die: die })}
+                  >{die}</button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <SectionTitle>Бойове</SectionTitle>
+              <p className="mb-3 text-xs text-text-dim">Від бійця-лідера; діє лише в бою.</p>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  className={`rounded border px-2.5 py-1.5 text-sm ${!c.combat_inspiration_die ? 'border-accent bg-accent/10 text-accent' : 'border-border text-text-dim'}`}
+                  onClick={() => patchCharacter({ combat_inspiration_die: null })}
+                >Немає</button>
+                {DAMAGE_DICE.map(die => (
+                  <button
+                    key={die}
+                    className={`rounded border px-2.5 py-1.5 text-sm font-semibold ${c.combat_inspiration_die === die ? 'border-accent bg-accent/10 text-accent' : 'border-border text-text-dim'}`}
+                    onClick={() => patchCharacter({ combat_inspiration_die: die })}
                   >{die}</button>
                 ))}
               </div>

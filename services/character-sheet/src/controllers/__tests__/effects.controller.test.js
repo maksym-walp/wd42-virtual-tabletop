@@ -3,6 +3,7 @@ jest.mock('../../models/tree-modifiers.model');
 jest.mock('../../models/equipment.model');
 jest.mock('../../models/spell.model');
 jest.mock('../../models/spell-access.model');
+jest.mock('../../models/combat-extras.model');
 
 const CharacterStateModel = require('../../models/character-state.model');
 const { treeModifiersForMany, treeCastSkillOptionsForMany } = require('../../models/tree-modifiers.model');

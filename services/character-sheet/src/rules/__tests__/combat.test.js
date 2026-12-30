@@ -99,3 +99,31 @@ describe('applyDeathSave', () => {
     expect(applyDeathSave(hero({ death_scale: -3 }), 10)).toBeNull();
   });
 });
+
+describe('dying: waking, ally help and heroism', () => {
+  const { applyDeathAssist, wakeFields, canStartHeroism, heroismEndFields, applyDamage } = require('../combat');
+
+  it('adds one Fatigue on waking and caps conditions at 5', () => {
+    const out = wakeFields({ current_hp: 0, conditions: [{ type: 'fatigue', level: 2 }, { type: 'illness', level: 6 }] });
+    expect(out).toEqual({ current_hp: 1, conditions: [{ type: 'fatigue', level: 3 }, { type: 'illness', level: 5 }] });
+  });
+
+  it('does not push Fatigue above 5', () => {
+    expect(wakeFields({ conditions: [{ type: 'fatigue', level: 6 }] }).conditions).toEqual([{ type: 'fatigue', level: 5 }]);
+  });
+
+  it('moves the marker by one only for the unconscious', () => {
+    expect(applyDeathAssist({ death_scale: 2 })).toMatchObject({ death_scale: 3, awake: true });
+    expect(applyDeathAssist({ death_scale: null })).toBeNull();
+  });
+
+  it('allows heroism once and ends it at Fatigue 6 and −2', () => {
+    expect(canStartHeroism({ death_scale: 0 })).toBe(true);
+    expect(canStartHeroism({ death_scale: 0, death_heroism_used: true })).toBe(false);
+    expect(heroismEndFields({ conditions: [] })).toEqual({ conditions: [{ type: 'fatigue', level: 6 }], death_scale: -2 });
+  });
+
+  it('restarts the marker when an awakened character falls again', () => {
+    expect(applyDamage({ current_hp: 1, death_scale: 3, health_dice_values: [6] }, [], 1).death_scale).toBe(0);
+  });
+});

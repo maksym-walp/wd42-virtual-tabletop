@@ -75,6 +75,7 @@ const CombatantModel = {
     name, passive_defense, active_defense, health,
     initiative, notes, description, is_hidden, max_health, temp_hp,
     reaction_reserved, actions_used, actions_log, attack_die, damage_die,
+    heroism_active, assisted_round,
   } = {}) {
     const { rows } = await pool.query(
       `UPDATE campaigns.combatants c
@@ -93,6 +94,8 @@ const CombatantModel = {
            actions_log     = COALESCE($15, c.actions_log),
            attack_die      = COALESCE($16, c.attack_die),
            damage_die      = COALESCE($17, c.damage_die),
+           heroism_active  = COALESCE($18, c.heroism_active),
+           assisted_round  = COALESCE($19, c.assisted_round),
            updated_at      = NOW()
        FROM campaigns.combat_scenes s
        WHERE c.id = $1 AND c.combat_scene_id = s.id AND s.campaign_id = $2
@@ -103,6 +106,7 @@ const CombatantModel = {
         is_hidden ?? null, max_health ?? null, temp_hp ?? null,
         reaction_reserved ?? null, actions_used ?? null, actions_log ?? null,
         attack_die ?? null, damage_die ?? null,
+        heroism_active ?? null, assisted_round ?? null,
       ]
     );
     return rows[0] || null;
@@ -165,11 +169,13 @@ const CombatantModel = {
   },
 
   // Хто діє наступним: найвища ініціатива серед тих, хто ще не походив
-  // цього раунду (NULL-ініціатива — в кінці черги).
+  // цього раунду (NULL-ініціатива — в кінці черги). НІП без здоровʼя
+  // вибув; персонаж із 0 ХП лишається в черзі — йому кидати рятівні.
   async findNextToAct(sceneId) {
     const { rows } = await pool.query(
       `SELECT * FROM campaigns.combatants
        WHERE combat_scene_id = $1 AND has_acted_this_round = false
+         AND NOT (character_id IS NULL AND COALESCE(health, 1) <= 0)
        ORDER BY initiative DESC NULLS LAST
        LIMIT 1`,
       [sceneId]
@@ -178,44 +184,70 @@ const CombatantModel = {
   },
 
   // З початком ходу комбатанта спливає його активний захист (ухилення діє
-  // лише до початку наступного ходу, 4.5.1), а трекер дій і журнал
-  // повторень починаються з чистого аркуша (4.2, 4.10).
+  // лише до початку наступного ходу, 4.5.1), а трекер дій, реакція і журнал
+  // повторень починаються з чистого аркуша (4.2, 4.5, 4.10). Пройдисвіт, що
+  // лишив дію на реакцію й не скористався нею, отримує +1 ініціативи (4.5):
+  // праворуч у SET стоять ще старі значення рядка.
   async markActed(id) {
     const { rows } = await pool.query(
-      `UPDATE campaigns.combatants
+      `UPDATE campaigns.combatants c
        SET has_acted_this_round = true,
-           active_defense = 0, reaction_reserved = false,
+           initiative = CASE WHEN c.reaction_reserved AND EXISTS (
+                          SELECT 1 FROM character_sheet.characters ch
+                          WHERE ch.id = c.character_id AND ch.archetype = 'rogue')
+                        THEN c.initiative + 1 ELSE c.initiative END,
+           active_defense = 0, reaction_reserved = false, reaction_used = false,
            actions_used = 0, actions_log = '{}',
            updated_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
+       WHERE c.id = $1
+       RETURNING c.*`,
       [id]
     );
     return rows[0] || null;
   },
 
-  // Витрата дії: лічильник + тип для правила повторення (4.10).
-  async spendAction(id, actionType) {
+  // Витрата дії: лічильник, тип для правила повторення (4.10) і набір типів
+  // за бій (7.3.1). cost = 0 — героїчна дія: вона не списує звичайних дій і
+  // повторенням не вважається, але її тип для вдачі зараховується.
+  async spendAction(id, actionType, cost = 1) {
     const { rows } = await pool.query(
       `UPDATE campaigns.combatants
-       SET actions_used = actions_used + 1,
-           actions_log = array_append(actions_log, $2),
+       SET actions_used = actions_used + $3,
+           actions_log = CASE WHEN $3 > 0 THEN array_append(actions_log, $2) ELSE actions_log END,
+           -- 'maneuver:<id>' у журналі повторень, а для вдачі — просто 'maneuver'.
+           action_types_used = CASE WHEN split_part($2, ':', 1) = ANY(action_types_used) OR $2 = 'other'
+                                    THEN action_types_used
+                                    ELSE array_append(action_types_used, split_part($2, ':', 1)) END,
            updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
-      [id, actionType]
+      [id, actionType, cost]
     );
     return rows[0] || null;
   },
 
-  // Результат ухилення: записати активний захист і зняти позначку реакції.
-  async applyDodge(id, activeDefense) {
+  // Реакція (4.5): потрібна залишена дія, а в 1-му раунді той, хто ще не
+  // ходив, має одну безкоштовну. Одна між двома ходами. Коштує −1
+  // ініціативи всім, крім пройдисвітів. activeDefense — результат ухилення.
+  // null — реагувати не можна.
+  async consumeReaction(id, activeDefense = null) {
     const { rows } = await pool.query(
-      `UPDATE campaigns.combatants
-       SET active_defense = $2, reaction_reserved = false, updated_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
-      [id, Math.max(0, Math.trunc(Number(activeDefense) || 0))]
+      `UPDATE campaigns.combatants c
+       SET reaction_used = true, reaction_reserved = false,
+           active_defense = COALESCE($2, c.active_defense),
+           initiative = CASE WHEN EXISTS (
+                          SELECT 1 FROM character_sheet.characters ch
+                          WHERE ch.id = c.character_id AND ch.archetype = 'rogue')
+                        THEN c.initiative ELSE c.initiative - 1 END,
+           action_types_used = CASE WHEN 'reaction' = ANY(c.action_types_used)
+                                    THEN c.action_types_used
+                                    ELSE array_append(c.action_types_used, 'reaction') END,
+           updated_at = NOW()
+       FROM campaigns.combat_scenes s
+       WHERE c.id = $1 AND s.id = c.combat_scene_id AND c.reaction_used = false
+         AND (c.reaction_reserved OR (s.round_number = 1 AND c.has_acted_this_round = false))
+       RETURNING c.*`,
+      [id, activeDefense === null ? null : Math.max(0, Math.trunc(Number(activeDefense) || 0))]
     );
     return rows[0] || null;
   },

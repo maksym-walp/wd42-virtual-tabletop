@@ -185,6 +185,7 @@ function rest(kind, { character, skills }, { choice = null, rng = Math.random } 
       current_hp: hp,
       current_magic: magic,
       heroic_actions_used: heroicAfter,
+      ...(kind === 'short' ? {} : { death_heroism_used: false }),
       ...timerFields,
       ...potionFields,
     },

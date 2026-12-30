@@ -63,18 +63,18 @@ const AbilityModel = {
     return rows[0] || null;
   },
 
-  async patch(characterId, abilityId, { form_tier }) {
+  async patch(characterId, abilityId, { form_tier, mastered }) {
     const { rows } = await pool.query(
       `WITH updated AS (
          UPDATE character_sheet.abilities
-         SET form_tier = COALESCE($3, form_tier)
+         SET form_tier = COALESCE($3, form_tier), mastered = COALESCE($4, mastered)
          WHERE character_id = $1 AND ability_id = $2
          RETURNING *
        )
        SELECT ca.*, ${abilitySelect}
        FROM updated ca
        LEFT JOIN abilities.entries ae ON ae.id = ca.ability_id`,
-      [characterId, abilityId, form_tier ?? null]
+      [characterId, abilityId, form_tier ?? null, mastered ?? null]
     );
     return rows[0] || null;
   },
