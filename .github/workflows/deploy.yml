@@ -72,10 +72,14 @@ jobs:
             echo "Build attempt $attempt failed, retrying in 20s..." >&2
             sleep 20
           done
+          # Migrations run BEFORE the new containers start, so new code never
+          # serves requests against the old schema. If a migration fails, the
+          # deploy stops here and the previous containers keep running.
+          docker compose -f docker-compose.prod.yml up -d --wait postgres
+          bash database/migrate.sh
           docker compose -f docker-compose.prod.yml up -d
           # nginx.prod.conf is bind-mounted, so "up -d" alone won't reload it
           # or re-resolve backend container IPs if only the file content
           # changed (compose only recreates containers on service-spec
           # changes) — restart it every deploy to guarantee both.
           docker compose -f docker-compose.prod.yml restart nginx
-          bash database/migrate.sh

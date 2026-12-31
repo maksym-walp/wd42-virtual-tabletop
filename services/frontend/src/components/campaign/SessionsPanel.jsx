@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Trash2, Plus, ChevronDown, ChevronRight } from 'lucide-react';
+import { Trash2, Plus, ChevronDown, ChevronRight, Download } from 'lucide-react';
 import campaignApi from '../../api/campaigns';
 import Card from '../ui/Card';
 import Button from '../ui/Button';
@@ -7,6 +7,8 @@ import Field, { inputClass } from '../ui/Field';
 import Sheet from '../ui/Sheet';
 import SmartTextarea from '../ui/SmartTextarea';
 import SmartTextReader from '../SmartTextReader';
+import { formatDate, groupRecords, LINK_FIELDS } from '../../utils/sessionRecords';
+import { exportSessions } from '../../utils/sessionExport';
 
 // ================================================================
 // Попередні сесії: записи майстра про минулі сесії. Живуть під календарем
@@ -15,46 +17,12 @@ import SmartTextReader from '../SmartTextReader';
 // у них вставляються посилання-чипи на записи сайту.
 // ================================================================
 
-// session_date приходить як ISO-рядок (DATE → UTC-північ); показуємо лише день.
-const formatDate = (value) => {
-  const [y, m, d] = String(value).slice(0, 10).split('-');
-  return y && m && d ? `${d}.${m}.${y}` : String(value);
-};
-
-const LINK_FIELDS = [
-  { key: 'visited_locations', label: 'Відвідані локації', hint: 'Посилання на локації — кнопка «Запис» або @' },
-  { key: 'related_events', label: 'Пов’язані події', hint: 'Події хронології — кнопка «Запис» або @' },
-  { key: 'npcs', label: 'НІПи', hint: 'Персонажі майстра — кнопка «Запис» або @' },
-];
-
-// Арки впорядковуються за найранішою датою своїх сесій (без сесій — за часом створення);
-// сесії без арки йдуть окремо в кінці, як і раніше.
-const byDate = (a, b) => {
-  if (!a.session_date !== !b.session_date) return a.session_date ? -1 : 1;
-  return String(a.session_date ?? '').localeCompare(String(b.session_date ?? ''))
-    || String(a.created_at).localeCompare(String(b.created_at));
-};
-
-function groupRecords(records) {
-  const arcs = records.filter((r) => r.kind === 'arc');
-  const arcIds = new Set(arcs.map((a) => a.id));
-  const sessions = records.filter((r) => r.kind !== 'arc').sort(byDate);
-  const firstDate = (arc) => sessions.find((s) => s.arc_id === arc.id)?.session_date ?? null;
-  const groups = arcs
-    .map((arc) => ({ arc, sessions: sessions.filter((s) => s.arc_id === arc.id) }))
-    .sort((a, b) => byDate(
-      { session_date: firstDate(a.arc), created_at: a.arc.created_at },
-      { session_date: firstDate(b.arc), created_at: b.arc.created_at },
-    ));
-  const loose = sessions.filter((s) => !s.arc_id || !arcIds.has(s.arc_id));
-  return { groups, loose };
-}
-
 export default function SessionsPanel({ campaignId, isGm, version }) {
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [sheetSession, setSheetSession] = useState(null); // null=closed, {}=нова, {...}=перегляд/редагування
+  const [exportTarget, setExportTarget] = useState(undefined); // undefined=закрито, null=усі, запис=лише він
   const [openArcs, setOpenArcs] = useState({}); // id → true/false; якщо не задано — розгорнута лише остання арка
 
   useEffect(() => {
@@ -97,8 +65,20 @@ export default function SessionsPanel({ campaignId, isGm, version }) {
     <Card className="p-4">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="m-0 font-display text-base text-text">Попередні сесії</h3>
+        <div className="flex items-center gap-1">
+        {sessions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setExportTarget(null)}
+            aria-label="Експорт усіх записів"
+            title="Експорт усіх записів"
+            className="p-1 text-text-dim hover:text-accent"
+          >
+            <Download size={16} />
+          </button>
+        )}
         {isGm && (
-          <div className="flex items-center gap-1">
+          <>
             <button
               type="button"
               onClick={() => setSheetSession({ kind: 'arc' })}
@@ -114,8 +94,9 @@ export default function SessionsPanel({ campaignId, isGm, version }) {
             >
               <Plus size={16} />
             </button>
-          </div>
+          </>
         )}
+        </div>
       </div>
 
       {error && <p className="mb-2 text-xs text-danger">{error}</p>}
@@ -169,12 +150,16 @@ export default function SessionsPanel({ campaignId, isGm, version }) {
         onClose={() => setSheetSession(null)}
         onSaved={() => { setSheetSession(null); refresh(); }}
         onDeleted={handleDeleted}
+        onExport={setExportTarget}
       />
+      {exportTarget !== undefined && (
+        <ExportSheet records={sessions} target={exportTarget} onClose={() => setExportTarget(undefined)} />
+      )}
     </Card>
   );
 }
 
-function SessionSheet({ session, isGm, campaignId, arcs, onClose, onSaved, onDeleted }) {
+function SessionSheet({ session, isGm, campaignId, arcs, onClose, onSaved, onDeleted, onExport }) {
   const isNew = !!session && !session.id;
   const isArc = session?.kind === 'arc';
   const [arcId, setArcId] = useState('');
@@ -230,6 +215,13 @@ function SessionSheet({ session, isGm, campaignId, arcs, onClose, onSaved, onDel
 
   return (
     <Sheet open onClose={onClose} title={isNew ? (isArc ? 'Нова арка' : 'Нова сесія') : (isGm ? (isArc ? 'Редагувати арку' : 'Редагувати сесію') : session.title)}>
+      {!isNew && (
+        <div className="mb-3 flex justify-end">
+          <Button variant="ghost" size="sm" onClick={() => { onClose(); onExport(session); }}>
+            <Download size={14} /> {isArc ? 'Експорт арки' : 'Експорт сесії'}
+          </Button>
+        </div>
+      )}
       {isGm ? (
         <div className="flex flex-col gap-4">
           <Field label="Назва">
@@ -281,6 +273,51 @@ function SessionSheet({ session, isGm, campaignId, arcs, onClose, onSaved, onDel
           ))}
         </div>
       )}
+    </Sheet>
+  );
+}
+
+function ExportSheet({ records, target, onClose }) {
+  const [format, setFormat] = useState('md');
+  const [extended, setExtended] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleExport = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await exportSessions({ records, target, format, extended });
+      onClose();
+    } catch {
+      setError('Не вдалося експортувати');
+      setBusy(false);
+    }
+  };
+
+  const title = !target ? 'Експорт усіх записів' : `Експорт: ${target.title}`;
+
+  return (
+    <Sheet open onClose={onClose} title={title}>
+      <div className="flex flex-col gap-4">
+        <Field label="Формат">
+          <select className={inputClass} value={format} onChange={(e) => setFormat(e.target.value)}>
+            <option value="md">Markdown (.md)</option>
+            <option value="json">JSON (.json)</option>
+          </select>
+        </Field>
+        <label className="flex items-start gap-2 text-sm text-text">
+          <input type="checkbox" className="mt-1" checked={extended} onChange={(e) => setExtended(e.target.checked)} />
+          <span>
+            Розширений експорт (зі згаданими записами)
+            <span className="block text-xs text-text-dim">Додає записи, згадані через @. Приватні нотатки НІПів не включаються.</span>
+          </span>
+        </label>
+        {error && <p className="text-sm text-danger">{error}</p>}
+        <Button onClick={handleExport} disabled={busy}>
+          <Download size={14} /> {busy ? 'Готуємо файл...' : 'Завантажити'}
+        </Button>
+      </div>
     </Sheet>
   );
 }

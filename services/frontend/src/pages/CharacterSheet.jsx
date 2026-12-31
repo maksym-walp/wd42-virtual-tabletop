@@ -130,6 +130,18 @@ export default function CharacterSheet({ publicView = false }) {
     });
   };
 
+  // Публічне посилання веде на перегляд без прав. Якщо лист відкрив власник,
+  // майстер кампанії чи адмін — переносимо на звичайний, з редагуванням.
+  const userId = user?.id;
+  useEffect(() => {
+    if (!publicView || !userId) return undefined;
+    let alive = true;
+    characterApi.getSheet(id)
+      .then((sheet) => { if (alive && sheet.is_owner) navigate(`/characters/${id}`, { replace: true }); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [id, publicView, userId, navigate]);
+
   useEffect(() => {
     const fetchSheet = publicView
       ? characterApi.getPublicSheet(id)

@@ -427,6 +427,7 @@ export default function CombatTab({ campaignId, isGm, characters, version }) {
       )}
 
       <CombatantsTable
+        onError={setError}
         round={scene.round_number}
         currentId={currentId}
         notActed={notActed}
@@ -694,7 +695,7 @@ function NoSceneYetGm({ campaignId, onCreated }) {
 // роздільник / "вже походили цього раунду".
 // ================================================================
 
-function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myCharacterIds, effectsById = {}, combatants = [], round, currentId }) {
+function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myCharacterIds, effectsById = {}, combatants = [], round, currentId, onError }) {
   if (notActed.length === 0 && acted.length === 0) {
     return (
       <EmptyState title="У бою ще немає комбатантів">
@@ -723,7 +724,7 @@ function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myChara
               isMine={!!c.character_id && myCharacterIds.has(c.character_id)}
               sheet={c.character_id ? effectsById[c.character_id] : null}
               targets={combatants}
-              effectsById={effectsById} round={round} isCurrent={c.id === currentId}
+              effectsById={effectsById} round={round} isCurrent={c.id === currentId} onError={onError}
             />
           ))}
           {acted.length > 0 && (
@@ -739,7 +740,7 @@ function CombatantsTable({ notActed, acted, isGm, campaignId, onChanged, myChara
               isMine={!!c.character_id && myCharacterIds.has(c.character_id)}
               sheet={c.character_id ? effectsById[c.character_id] : null}
               targets={combatants}
-              effectsById={effectsById} round={round} isCurrent={c.id === currentId}
+              effectsById={effectsById} round={round} isCurrent={c.id === currentId} onError={onError}
             />
           ))}
         </tbody>
@@ -1137,7 +1138,7 @@ function ActionsCell({ row }) {
 
 
 function CombatantRow({
-  combatant, isGm, isMine, campaignId, onChanged, dimmed, sheet, targets = [], effectsById = {}, round, isCurrent,
+  combatant, isGm, isMine, campaignId, onChanged, dimmed, sheet, targets = [], effectsById = {}, round, isCurrent, onError,
 }) {
   const rowRef = useRef(null);
   const effects = combatEffects(combatant, sheet);
@@ -1171,10 +1172,12 @@ function CombatantRow({
   const commit = async (key) => {
     if (local[key] === combatant[key]) return;
     try {
+      onError('');
       await campaignApi.updateCombatant(campaignId, combatant.id, { [key]: local[key] });
       onChanged();
-    } catch {
+    } catch (err) {
       setLocal(combatant);
+      onError(err.response?.data?.message || 'Не вдалося зберегти зміну');
     }
   };
 
@@ -1248,8 +1251,8 @@ function CombatantRow({
       const result = await rollDice(formula);
       await handleDiceResult('initiative', result);
       await logEntry('initiative', { formula, total: result.total });
-    } catch {
-      // нічого не зберігаємо — наступне опитування підтягне стан
+    } catch (err) {
+      onError(err.response?.data?.message || 'Не вдалося кинути ініціативу');
     }
   };
 
@@ -1363,10 +1366,12 @@ function CombatantRow({
 
   const handleDiceResult = async (field, roll) => {
     try {
+      onError('');
       await campaignApi.updateCombatant(campaignId, combatant.id, { [field]: roll.total });
       onChanged();
-    } catch {
-      // наступне опитування підтягне справжній стан
+    } catch (err) {
+      onError(err.response?.data?.message || 'Не вдалося зберегти результат кидка');
+      throw err; // щоб у журнал не потрапив незбережений результат
     }
   };
 
@@ -1698,7 +1703,7 @@ function AddCombatantBar({ campaignId, sceneId, characters, combatants, onAdded 
         sceneId={sceneId}
         characters={availableCharacters}
         onClose={() => setMode(null)}
-        onAdded={() => { setMode(null); onAdded(); }}
+        onAdded={({ keepOpen }) => { if (!keepOpen) setMode(null); onAdded(); }}
       />
       <AddNpcSheet
         open={mode === 'npc'}
@@ -1712,59 +1717,89 @@ function AddCombatantBar({ campaignId, sceneId, characters, combatants, onAdded 
 }
 
 function AddPlayerSheet({ open, campaignId, sceneId, characters, onClose, onAdded }) {
-  const [characterId, setCharacterId] = useState('');
+  const [selected, setSelected] = useState(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) { setCharacterId(''); setError(''); }
+    if (open) { setSelected(new Set()); setError(''); }
   }, [open]);
 
   if (!open) return null;
 
+  // Уже додані зникають зі списку, тож рахуємо лише видимих.
+  const chosen = characters.filter((c) => selected.has(c.character_id));
+  const allChosen = characters.length > 0 && chosen.length === characters.length;
+
+  const toggle = (id) => setSelected((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+
+  const addOne = async (characterId) => {
+    const { character, equipment, skills } = await characterApi.getSheet(characterId);
+    await campaignApi.addCombatant(campaignId, sceneId, {
+      character_id: characterId,
+      name: character.name,
+      passive_defense: computePassiveDefense(equipment, character.defense_bonus),
+      health: character.current_hp,
+      max_health: computeMaxHp(character, skills),
+      temp_hp: character.temp_hp ?? 0,
+    });
+  };
+
   const handleAdd = async () => {
-    if (!characterId) return;
     setSaving(true);
     setError('');
-    try {
-      const { character, equipment, skills } = await characterApi.getSheet(characterId);
-
-      await campaignApi.addCombatant(campaignId, sceneId, {
-        character_id: characterId,
-        name: character.name,
-        passive_defense: computePassiveDefense(equipment, character.defense_bonus),
-        health: character.current_hp,
-        max_health: computeMaxHp(character, skills),
-        temp_hp: character.temp_hp ?? 0,
-      });
-      onAdded();
-    } catch (err) {
-      setError(err.response?.data?.message || 'Не вдалось додати персонажа в бій');
-    } finally {
-      setSaving(false);
+    const failed = [];
+    for (const c of chosen) {
+      try {
+        await addOne(c.character_id);
+      } catch (err) {
+        failed.push({ ...c, message: err.response?.data?.message });
+      }
     }
+    setSaving(false);
+    setSelected(new Set(failed.map((c) => c.character_id)));
+    if (failed.length) {
+      setError(`Не вдалось додати: ${failed.map((c) => c.character_name).join(', ')}. ${failed[0].message ?? ''}`);
+    }
+    onAdded({ keepOpen: failed.length > 0 });
   };
 
   return (
-    <Sheet open={open} onClose={onClose} title="Додати гравця з кампанії">
+    <Sheet open={open} onClose={onClose} title="Додати гравців з кампанії">
       <div className="flex flex-col gap-4">
         {characters.length === 0 ? (
           <p className="text-sm text-text-dim">Усі персонажі кампанії вже в бою.</p>
         ) : (
-          <Field label="Персонаж">
-            <select className={inputClass} value={characterId} onChange={(e) => setCharacterId(e.target.value)}>
-              <option value="">Оберіть персонажа…</option>
-              {characters.map((c) => (
-                <option key={c.character_id} value={c.character_id}>
-                  {c.character_name} ({c.owner_username})
-                </option>
-              ))}
-            </select>
-          </Field>
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2 border-b border-border pb-2 text-sm font-semibold text-text">
+              <input
+                type="checkbox"
+                checked={allChosen}
+                disabled={saving}
+                onChange={() => setSelected(new Set(allChosen ? [] : characters.map((c) => c.character_id)))}
+              />
+              Обрати всіх
+            </label>
+            {characters.map((c) => (
+              <label key={c.character_id} className="flex items-center gap-2 py-1 text-sm text-text">
+                <input
+                  type="checkbox"
+                  checked={selected.has(c.character_id)}
+                  disabled={saving}
+                  onChange={() => toggle(c.character_id)}
+                />
+                {c.character_name} <span className="text-text-dim">({c.owner_username})</span>
+              </label>
+            ))}
+          </div>
         )}
         {error && <p className="text-sm text-danger">{error}</p>}
-        <Button onClick={handleAdd} disabled={!characterId || saving}>
-          {saving ? 'Додавання...' : 'Додати в бій'}
+        <Button onClick={handleAdd} disabled={chosen.length === 0 || saving}>
+          {saving ? 'Додавання...' : `Додати в бій${chosen.length ? ` (${chosen.length})` : ''}`}
         </Button>
       </div>
     </Sheet>
